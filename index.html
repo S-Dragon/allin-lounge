@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1a2a">
+<title>올인 라운지 · 텍사스 홀덤</title>
+<meta name="description" content="친구들과 함께하는 온라인 텍사스 홀덤">
+<meta property="og:title" content="올인 라운지 · 텍사스 홀덤">
+<meta property="og:description" content="링크 받고 바로 앉으세요. 친구들과 함께하는 온라인 홀덤">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠️</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 로비 -->
+  <section id="lobby" class="screen">
+    <div class="lobby-card">
+      <div class="logo"><span class="suit s">♠</span><span class="suit h">♥</span><span class="suit d">♦</span><span class="suit c">♣</span></div>
+      <h1>올인 라운지</h1>
+      <p class="sub">친구들과 함께하는 텍사스 홀덤</p>
+      <label class="field">
+        <span>닉네임</span>
+        <input id="nick" maxlength="12" placeholder="닉네임을 입력하세요" autocomplete="nickname">
+      </label>
+      <div id="joinBox" class="join-box">
+        <label class="field">
+          <span>방 코드</span>
+          <input id="codeInput" maxlength="6" placeholder="예: K7P2Q" autocapitalize="characters" autocomplete="off">
+        </label>
+        <button id="joinBtn" class="btn primary big">입장하기</button>
+      </div>
+      <div class="or"><span>또는</span></div>
+      <button id="showCreate" class="btn ghost big">새 방 만들기</button>
+      <div id="createBox" class="create-box hidden">
+        <label class="field"><span>시작 칩</span>
+          <select id="optStack"><option>500</option><option selected>1000</option><option>2000</option><option>5000</option><option>10000</option></select>
+        </label>
+        <label class="field"><span>블라인드 (SB / BB)</span>
+          <select id="optBlind"><option value="5/10">5 / 10</option><option value="10/20" selected>10 / 20</option><option value="25/50">25 / 50</option><option value="50/100">50 / 100</option><option value="100/200">100 / 200</option></select>
+        </label>
+        <label class="field"><span>생각 시간</span>
+          <select id="optTurn"><option value="15">15초</option><option value="30" selected>30초</option><option value="60">60초</option><option value="0">제한 없음</option></select>
+        </label>
+        <button id="createBtn" class="btn primary big">방 만들기</button>
+      </div>
+      <div id="recent" class="recent"></div>
+      <p class="tiny">모든 기기가 중계 서버로 연결돼요. 방장 폰이 꺼져도 남은 사람끼리 게임이 이어져요.</p>
+    </div>
+  </section>
+
+  <!-- 게임 -->
+  <section id="game" class="screen hidden">
+    <header class="topbar">
+      <button id="backBtn" class="icon-btn" title="나가기">‹</button>
+      <button id="codeBtn" class="code-chip" title="초대 링크 공유"><span class="lbl">방</span> <b id="codeLbl">-----</b> <span class="share">공유</span></button>
+      <span id="netDot" class="net-dot" title="연결 상태"></span>
+      <span class="spacer"></span>
+      <button id="histBtn" class="icon-btn" title="게임 기록">📜</button>
+      <button id="menuBtn" class="icon-btn" title="메뉴">☰</button>
+    </header>
+    <div id="menu" class="menu hidden">
+      <button data-act="sitout">잠깐 자리 비우기</button>
+      <button data-act="rebuy">리바이 (칩 다시 받기)</button>
+      <button data-act="leave">자리에서 일어나기</button>
+      <button data-act="rename">닉네임 바꾸기</button>
+      <button data-act="exit">방 나가기</button>
+    </div>
+    <div class="table-wrap">
+      <div id="table" class="table">
+        <div class="felt">
+          <div class="felt-inner"></div>
+        </div>
+        <div id="center" class="center">
+          <div id="phaseLbl" class="phase-lbl"></div>
+          <div id="board" class="board"></div>
+          <div id="pot" class="pot"></div>
+          <div id="centerMsg" class="center-msg"></div>
+        </div>
+        <div id="result" class="result hidden"></div>
+        <div id="seats"></div>
+      </div>
+    </div>
+    <footer id="dock" class="dock">
+      <div id="myInfo" class="my-info"></div>
+      <div id="actions" class="actions"></div>
+    </footer>
+  </section>
+
+  <!-- 기록 -->
+  <div id="histModal" class="modal hidden">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="tabs">
+          <button class="tab on" data-tab="hands">핸드 기록</button>
+          <button class="tab" data-tab="rank">순위</button>
+        </div>
+        <button class="icon-btn" id="histClose">✕</button>
+      </div>
+      <div id="histBody" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script src="vendor/mqtt.min.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
