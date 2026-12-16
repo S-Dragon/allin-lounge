@@ -374,10 +374,12 @@
     return leaderPid() === me.pid;
   }
 
-  function commit() {
+  function commit(before) {
     S.ver += 1; S.leader = me.pid; S.at = Date.now();
     publish('s', S, true);
-    setState(JSON.parse(JSON.stringify(S)));
+    const next = JSON.parse(JSON.stringify(S));
+    if (before) S = before; // 화면 효과가 이전 상태와 비교할 수 있게
+    setState(next);
   }
   function work(fn) {
     // 상태 사본에 변경을 적용하고 배포
@@ -385,13 +387,14 @@
     const prevHand = draft.result ? draft.result.handNo : -1;
     const out = fn(draft);
     if (out === false) return out;
+    const before = S;
     S = draft;
     if (S.phase === 'result' && S.result && S.result.handNo !== prevHand) {
       const list = [S.result].concat(history.filter(x => !(x.handNo === S.result.handNo && x.time === S.result.time))).slice(0, 40);
       publish('h', list, true);
       recordCoins(S.result);
     }
-    commit();
+    commit(before);
     return out;
   }
 
@@ -563,6 +566,7 @@
       if (mine && !occupied.has(seat)) continue;
       const pos = seatPos(rot(seat), layoutN);
       const p = occupied.get(seat);
+      if (p) seatXY[p.pid] = pos;
       if (!p) {
         if (!mine && S.players.length < E.MAX_SEATS) {
           seatsEl.appendChild(h('div', { class: 'seat empty-seat', style: `left:${pos.x}%;top:${pos.y}%` },
@@ -577,6 +581,7 @@
       if (p.inHand && p.folded) cls.push('folded');
       if (p.away || p.sitOut) cls.push('away');
       if (winnerPids.has(p.pid)) cls.push('winner');
+      if (p.inHand && p.allin && !p.folded && S.phase !== 'waiting' && S.phase !== 'result') cls.push('isallin');
       // 카드
       let cards = null;
       const inPlay = p.inHand && S.phase !== 'waiting';
@@ -626,6 +631,8 @@
       }
     }
 
+    playFx(prev);
+
     // 가운데: 보드
     const boardEl = $('board'); boardEl.textContent = '';
     const prevBoard = prev && prev.handNo === S.handNo ? prev.board.length : 0;
@@ -662,6 +669,83 @@
     tick();
   }
 
+  /* ---------- 칩·올인 효과 ---------- */
+  const seatXY = {};
+  const POT = { x: 50, y: 47 };
+  const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const betXY = pos => ({ x: pos.x + (POT.x - pos.x) * 0.42, y: pos.y + (POT.y - pos.y) * 0.42 });
+  function buzz(pat) { if (navigator.vibrate) try { navigator.vibrate(pat); } catch (e) {} }
+  function flyChips(from, to, n, delay, big) {
+    if (calm || !from || !to) return;
+    const fx = $('fx');
+    for (let i = 0; i < n; i++) {
+      const el = h('div', { class: 'chipfx' + (big ? ' big' : '') });
+      const jx = (Math.random() - 0.5) * 5, jy = (Math.random() - 0.5) * 4;
+      el.style.left = from.x + '%'; el.style.top = from.y + '%';
+      fx.appendChild(el);
+      const anim = el.animate([
+        { left: from.x + '%', top: from.y + '%', opacity: 0, transform: 'translate(-50%,-50%) scale(.5)' },
+        { opacity: 1, transform: 'translate(-50%,-50%) scale(1.15)', offset: 0.2 },
+        { left: (to.x + jx) + '%', top: (to.y + jy) + '%', opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.85 },
+        { left: (to.x + jx) + '%', top: (to.y + jy) + '%', opacity: 0, transform: 'translate(-50%,-50%) scale(.7)' }
+      ], { duration: 650, delay: (delay || 0) + i * 70, easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'both' });
+      anim.onfinish = () => el.remove();
+      setTimeout(() => el.remove(), 2500);
+    }
+  }
+  function allinBanner(name) {
+    const fx = $('fx');
+    const el = h('div', { class: 'allin-banner' }, h('b', { text: 'ALL IN!' }), h('span', { text: name + ' 올인' }));
+    fx.appendChild(el);
+    setTimeout(() => el.remove(), 1900);
+    if (!calm) { const t = $('table'); t.classList.remove('shake'); void t.offsetWidth; t.classList.add('shake'); setTimeout(() => t.classList.remove('shake'), 600); }
+    buzz([120, 50, 220]);
+  }
+  function coinRain() {
+    if (calm) return;
+    const fx = $('fx');
+    for (let i = 0; i < 36; i++) {
+      const el = h('div', { class: 'chipfx rain' + (i % 3 === 0 ? ' gold' : '') });
+      const x = 8 + Math.random() * 84, drift = (Math.random() - 0.5) * 20;
+      fx.appendChild(el);
+      const anim = el.animate([
+        { left: x + '%', top: '-6%', opacity: 1, transform: 'translate(-50%,-50%) rotate(0deg) scale(' + (0.8 + Math.random() * 0.8) + ')' },
+        { left: (x + drift) + '%', top: '104%', opacity: 1, transform: 'translate(-50%,-50%) rotate(' + (360 + Math.random() * 540) + 'deg) scale(1)' }
+      ], { duration: 1300 + Math.random() * 1100, delay: Math.random() * 900, easing: 'cubic-bezier(.4,0,.8,.6)', fill: 'both' });
+      anim.onfinish = () => el.remove();
+      setTimeout(() => el.remove(), 4000);
+    }
+  }
+  function playFx(prev) {
+    if (!prev || !S) return;
+    const sameHand = prev.handNo === S.handNo;
+    const prevP = pid => prev.players.find(x => x.pid === pid);
+    // 1) 칩을 낼 때: 자리 → 내 베팅 위치
+    S.players.forEach(p => {
+      const before = sameHand ? ((prevP(p.pid) || {}).total || 0) : 0;
+      const delta = (p.total || 0) - before;
+      if (delta > 0 && S.phase !== 'waiting' && seatXY[p.pid]) {
+        const n = Math.max(1, Math.min(7, Math.round(delta / (S.settings.bb * 2))));
+        flyChips(seatXY[p.pid], betXY(seatXY[p.pid]), n, 0, delta >= S.settings.bb * 10);
+      }
+    });
+    // 2) 베팅 라운드가 끝나면: 각자 베팅 → 가운데 팟
+    if (sameHand) {
+      const hadBets = prev.players.filter(p => p.bet > 0);
+      const cleared = hadBets.length && S.players.every(p => !p.bet) && (S.board.length > prev.board.length || S.phase === 'result' || (S.runout && !prev.runout));
+      if (cleared) {
+        hadBets.forEach(p => { if (seatXY[p.pid]) flyChips(betXY(seatXY[p.pid]), POT, Math.max(2, Math.min(6, Math.round(p.bet / (S.settings.bb * 2)))), 0); });
+        const pot = $('pot'); pot.classList.remove('bump'); void pot.offsetWidth; pot.classList.add('bump');
+      }
+    }
+    // 3) 올인 선언
+    const la = S.lastAction;
+    if (la && (!prev.lastAction || prev.lastAction.seq !== la.seq || !sameHand) && /올인/.test(la.text)) {
+      const p = E.player(S, la.pid);
+      allinBanner(p ? p.name : '');
+    }
+  }
+
   // 결과 연출: 슬로우모션으로 하나씩 공개
   function renderResult(result) {
     const box = $('result'), veil = $('veil');
@@ -671,7 +755,9 @@
     box.textContent = '';
     const slow = !!result.showdown;
     const D = (el, sec) => { el.style.animationDelay = sec.toFixed(2) + 's'; return el; };
-    box.className = 'result ' + (slow ? 'slow' : 'quick');
+    const allinWin = result.winners.some(w => { const wp = E.player(S, w.pid); return wp && wp.allin; });
+    box.className = 'result ' + (slow ? 'slow' : 'quick') + (allinWin ? ' allin-win' : '');
+    if (allinWin) { box.appendChild(h('div', { class: 'allin-badge', text: '🔥 올인 승리!' })); setTimeout(coinRain, slow ? 900 : 300); buzz([80, 60, 80, 60, 200]); }
     box.appendChild(h('button', { class: 'x', text: '✕', onclick: () => { local.dismissed = result.handNo; renderResult(result); } }));
     box.appendChild(D(h('div', { class: 'trophy sm', text: '🏆' }), 0.15));
     const split = result.winners.length > 1;
