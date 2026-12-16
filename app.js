@@ -675,8 +675,8 @@
   const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const betXY = pos => ({ x: pos.x + (POT.x - pos.x) * 0.42, y: pos.y + (POT.y - pos.y) * 0.42 });
   function buzz(pat) { if (navigator.vibrate) try { navigator.vibrate(pat); } catch (e) {} }
-  function flyChips(from, to, n, delay, big) {
-    if (calm || !from || !to) return;
+  function flyChips(from, to, n, delay, big, dur) {
+    if (!from || !to) return;
     const fx = $('fx');
     for (let i = 0; i < n; i++) {
       const el = h('div', { class: 'chipfx' + (big ? ' big' : '') });
@@ -688,9 +688,9 @@
         { opacity: 1, transform: 'translate(-50%,-50%) scale(1.15)', offset: 0.2 },
         { left: (to.x + jx) + '%', top: (to.y + jy) + '%', opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.85 },
         { left: (to.x + jx) + '%', top: (to.y + jy) + '%', opacity: 0, transform: 'translate(-50%,-50%) scale(.7)' }
-      ], { duration: 650, delay: (delay || 0) + i * 70, easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'both' });
+      ], { duration: dur || 800, delay: (delay || 0) + i * 90, easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'both' });
       anim.onfinish = () => el.remove();
-      setTimeout(() => el.remove(), 2500);
+      setTimeout(() => el.remove(), 4000);
     }
   }
   function allinBanner(name) {
@@ -702,7 +702,6 @@
     buzz([120, 50, 220]);
   }
   function coinRain() {
-    if (calm) return;
     const fx = $('fx');
     for (let i = 0; i < 36; i++) {
       const el = h('div', { class: 'chipfx rain' + (i % 3 === 0 ? ' gold' : '') });
@@ -725,7 +724,7 @@
       const before = sameHand ? ((prevP(p.pid) || {}).total || 0) : 0;
       const delta = (p.total || 0) - before;
       if (delta > 0 && S.phase !== 'waiting' && seatXY[p.pid]) {
-        const n = Math.max(1, Math.min(7, Math.round(delta / (S.settings.bb * 2))));
+        const n = Math.max(3, Math.min(8, Math.round(delta / S.settings.bb) + 2));
         flyChips(seatXY[p.pid], betXY(seatXY[p.pid]), n, 0, delta >= S.settings.bb * 10);
       }
     });
@@ -734,9 +733,13 @@
       const hadBets = prev.players.filter(p => p.bet > 0);
       const cleared = hadBets.length && S.players.every(p => !p.bet) && (S.board.length > prev.board.length || S.phase === 'result' || (S.runout && !prev.runout));
       if (cleared) {
-        hadBets.forEach(p => { if (seatXY[p.pid]) flyChips(betXY(seatXY[p.pid]), POT, Math.max(2, Math.min(6, Math.round(p.bet / (S.settings.bb * 2)))), 0); });
+        hadBets.forEach(p => { if (seatXY[p.pid]) flyChips(betXY(seatXY[p.pid]), POT, Math.max(4, Math.min(8, Math.round(p.bet / S.settings.bb) + 3)), 0, p.bet >= S.settings.bb * 10, 1000); });
         const pot = $('pot'); pot.classList.remove('bump'); void pot.offsetWidth; pot.classList.add('bump');
       }
+    }
+    // 2-1) 핸드가 끝나면: 가운데 팟 → 승자 자리
+    if (S.phase === 'result' && S.result && (prev.phase !== 'result' || !sameHand)) {
+      S.result.winners.forEach(w => { if (seatXY[w.pid]) flyChips(POT, seatXY[w.pid], 8, 500, true, 1100); });
     }
     // 3) 올인 선언
     const la = S.lastAction;
