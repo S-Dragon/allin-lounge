@@ -243,7 +243,7 @@
   function onMessage(topic, buf) {
     let m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
     const sfx = topic.slice(topic.lastIndexOf('/') + 1);
-    if (topic.indexOf(NS + '_coins/') === 0) { onCoin(sfx, m); return; }
+    if (topic.indexOf(NS + '_coins2/') === 0) { onCoin(sfx, m); return; }
     if (sfx === 'p') {
       if (!m || !m.pid || m.pid === me.pid) return;
       if (m.errTo === me.pid && m.err) toast(String(m.err).slice(0, 60));
@@ -303,12 +303,13 @@
   }
 
   /* ---------- 닉네임별 누적 코인 (중계 서버에 보관) ---------- */
+  const NEW_COINS = 2000; // 처음 만든 닉네임의 기본 누적 코인
   const coins = {};      // key -> {name, coins, hands, wins}
   const coinSubs = {};   // key -> 구독 시각
   function coinKey(name) {
     return Array.from(new TextEncoder().encode(String(name).trim())).map(b => b.toString(16).padStart(2, '0')).join('');
   }
-  const coinTopic = key => NS + '_coins/' + key;
+  const coinTopic = key => NS + '_coins2/' + key;
   function watchCoin(name) {
     if (!name) return;
     const key = coinKey(name);
@@ -317,7 +318,7 @@
     setTimeout(() => { if (S && !coins[key]) renderDock(E.player(S, me.pid)); }, 4200);
     clients.forEach(c => { if (c.connected) c.subscribe(coinTopic(key), { qos: 1 }); });
   }
-  function coinOf(name) { const r = coins[coinKey(name)]; return r ? r.coins : (coinSubs[coinKey(name)] && Date.now() - coinSubs[coinKey(name)] > 4000 ? 0 : null); }
+  function coinOf(name) { const r = coins[coinKey(name)]; return r ? r.coins : (coinSubs[coinKey(name)] && Date.now() - coinSubs[coinKey(name)] > 4000 ? NEW_COINS : null); }
   // 지갑 방식: 앉을 때 들고 온 칩만큼 누적에서 빠지고, 일어나면 남은 칩이 돌아온다.
   // (저장값은 핸드 손익 합계라서, 탭을 그냥 닫아도 테이블 위 칩을 잃지 않음)
   function walletOf(p) {
@@ -340,7 +341,7 @@
     humans.forEach(p => watchCoin(p.name));
     const apply = () => humans.forEach(p => {
       const key = coinKey(p.name);
-      const prev = coins[key] || { name: p.name, coins: 0, hands: 0, wins: 0 };
+      const prev = coins[key] || { name: p.name, coins: NEW_COINS, hands: 0, wins: 0 };
       const won = result.winners.some(w => w.pid === p.pid);
       const rec = { name: p.name, coins: prev.coins + p.net, hands: (prev.hands || 0) + 1, wins: (prev.wins || 0) + (won ? 1 : 0), updated: Date.now() };
       coins[key] = rec;
