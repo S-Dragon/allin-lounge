@@ -59,7 +59,7 @@
   /* ---------- 상태 ---------- */
   const me = { pid: store.get('pid', null) || uid(), name: store.get('name', '') };
   store.set('pid', me.pid);
-  let client = null, code = null, brokerIdx = 0;
+  let code = null;
   let S = null;                 // 현재 게임 상태
   let history = [];             // 이 방의 핸드 기록
   const peers = new Map();      // pid -> {name, last}
@@ -75,8 +75,7 @@
   if (urlCode) { $('codeInput').value = urlCode; }
   // 개발용: ?dev=ws://localhost:PORT 로 로컬 브로커 사용
   const devBroker = params.get('dev');
-  if (devBroker && /^ws:\/\/(localhost|127\.0\.0\.1):\d+$/.test(devBroker)) BROKERS.unshift(devBroker + '/mqtt');
-  if (params.get('b')) brokerIdx = Math.min(BROKERS.length - 1, Math.max(0, parseInt(params.get('b'), 10) || 0));
+  if (devBroker && /^ws:\/\/(localhost|127\.0\.0\.1):\d+$/.test(devBroker)) BROKERS.splice(0, BROKERS.length, devBroker + '/mqtt', devBroker + '/mqtt');
   renderRecent();
 
   function needNick() {
@@ -104,12 +103,12 @@
     const box = $('recent'); box.textContent = '';
     if (!list.length) return;
     box.appendChild(h('h3', { text: '최근 방' }));
-    list.slice(0, 4).forEach(r => box.appendChild(h('button', { onclick: () => { if (!needNick()) return; brokerIdx = r.b || 0; enterRoom(r.code, false); } },
+    list.slice(0, 4).forEach(r => box.appendChild(h('button', { onclick: () => { if (!needNick()) return; enterRoom(r.code, false); } },
       h('b', { text: r.code }), h('span', { text: new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }))));
   }
   function addRecent() {
     const list = store.get('recent', []).filter(r => r.code !== code);
-    list.unshift({ code, b: brokerIdx, t: Date.now() });
+    list.unshift({ code, t: Date.now() });
     store.set('recent', list.slice(0, 8));
   }
 
@@ -121,7 +120,7 @@
     createdByMe = !!settings;
     $('lobby').classList.add('hidden'); $('game').classList.remove('hidden');
     $('codeLbl').textContent = code;
-    const q = new URLSearchParams(); q.set('r', code); if (brokerIdx) q.set('b', brokerIdx); if (devBroker) q.set('dev', devBroker);
+    const q = new URLSearchParams(); q.set('r', code); if (devBroker) q.set('dev', devBroker);
     window.history.replaceState(null, '', '?' + q.toString());
     setNet('wait');
     $('centerMsg').textContent = '연결 중…';
@@ -129,68 +128,92 @@
     requestWakeLock();
   }
 
-  let joinTimer = null, triedBrokers = 0;
-  function connect(settings) {
-    if (client) { try { client.end(true); } catch (e) {} }
-    let url = BROKERS[brokerIdx];
-    const auth = url.match(/^wss:\/\/([^:@]+):([^@]+)@/);
-    if (auth) url = url.replace(auth[1] + ':' + auth[2] + '@', '');
-    client = mqtt.connect(url, {
-      username: auth ? auth[1] : undefined, password: auth ? auth[2] : undefined,
-      clientId: 'al_' + me.pid + '_' + Math.random().toString(16).slice(2, 6),
-      keepalive: 30, reconnectPeriod: 2000, connectTimeout: 8000, clean: true
-    });
-    let firstConnect = true;
-    const failTimer = setTimeout(() => {
-      if (!client.connected && firstConnect) tryNextBroker(settings, '연결이 느려요. 다른 중계 서버로 바꿔볼게요…');
-    }, 9000);
-    client.on('connect', () => {
-      clearTimeout(failTimer);
-      setNet('ok');
-      connectedAt = Date.now();
-      client.subscribe([T('s'), T('a'), T('p'), T('h')], { qos: 1 }, () => {
-        sendPing(true);
-        if (firstConnect) {
-          firstConnect = false;
-          if (settings) createRoom(settings);
-          else {
-            $('centerMsg').textContent = '방을 찾는 중…';
-            clearTimeout(joinTimer);
-            joinTimer = setTimeout(() => { if (!S) tryNextBroker(null, '이 서버에서 방을 못 찾았어요. 다른 서버를 확인할게요…'); }, 4500);
-          }
-        }
-      });
-    });
-    client.on('reconnect', () => setNet('wait'));
-    client.on('offline', () => setNet('bad'));
-    client.on('close', () => setNet('bad'));
-    client.on('error', () => setNet('bad'));
-    client.on('message', onMessage);
-    addRecent();
+  // 모든 중계 서버에 동시에 연결해서 같은 메시지를 주고받는다.
+  // 기기마다 뚫리는 서버가 달라도 하나만 겹치면 같이 플레이할 수 있음.
+  let clients = [], joinTimer = null, connGen = 0;
+  const diag = {}; // 서버별 연결 상태 (화면 표시용)
+  function hostOf(u) { return u.replace(/^wss?:\/\/([^@]*@)?/, '').split(/[:/]/)[0]; }
+  function renderDiag() {
+    if (S) return;
+    let el = document.getElementById('diag');
+    const cm = $('centerMsg');
+    if (!el) { el = h('div', { id: 'diag', class: 'diag' }); cm.appendChild(el); }
+    el.textContent = '';
+    Object.keys(diag).forEach(k => el.appendChild(h('div', { text: `${k}: ${diag[k]}` })));
   }
+  const seenActs = new Set();
+  function anyConnected() { return clients.some(c => c.connected); }
+  function updateNet() { setNet(anyConnected() ? 'ok' : (clients.length ? 'wait' : 'bad')); }
+  function closeAll() { clients.forEach(c => { try { c.end(true); } catch (e) {} }); clients = []; }
 
-  function tryNextBroker(settings, msg) {
-    triedBrokers++;
-    if (triedBrokers >= BROKERS.length) {
-      triedBrokers = 0;
+  function connect(settings) {
+    closeAll();
+    Object.keys(diag).forEach(k => delete diag[k]);
+    const gen = ++connGen;
+    let created = false, firstOk = false;
+    const tryCreate = () => {
+      if (settings && !created && gen === connGen) { created = true; createRoom(settings); }
+    };
+    BROKERS.forEach(raw => {
+      let url = raw;
+      const auth = url.match(/^wss:\/\/([^:@]+):([^@]+)@/);
+      if (auth) url = url.replace(auth[1] + ':' + auth[2] + '@', '');
+      let c;
+      try {
+        c = mqtt.connect(url, {
+          username: auth ? auth[1] : undefined, password: auth ? auth[2] : undefined,
+          clientId: 'al_' + me.pid + '_' + Math.random().toString(16).slice(2, 6),
+          keepalive: 30, reconnectPeriod: 3000, connectTimeout: 10000, clean: true
+        });
+      } catch (e) { return; }
+      clients.push(c);
+      const hn = hostOf(raw);
+      diag[hn] = '연결 중…'; renderDiag();
+      c.on('error', e => { if (gen !== connGen) return; diag[hn] = '실패 (' + String(e && e.message || e).slice(0, 40) + ')'; renderDiag(); });
+      c.on('close', () => { if (gen !== connGen) return; if (!c.connected && diag[hn] !== '연결됨' && !/실패/.test(diag[hn])) { diag[hn] = '끊김'; renderDiag(); } });
+      c.on('connect', () => {
+        if (gen !== connGen) return;
+        diag[hn] = '연결됨'; renderDiag();
+        updateNet();
+        c.subscribe([T('s'), T('a'), T('p'), T('h')], { qos: 1 }, () => {
+          if (gen !== connGen) return;
+          if (!firstOk) { firstOk = true; connectedAt = Date.now(); }
+          sendPing(true);
+          if (S && isLeader()) {
+            // 새로 붙은 서버에도 최신 상태를 남겨둔다
+            c.publish(T('s'), JSON.stringify(S), { qos: 1, retain: true });
+          }
+          if (settings) {
+            // 만든 사람: 첫 서버가 붙고 잠깐 기다렸다가 생성 (다른 서버도 붙을 시간)
+            setTimeout(tryCreate, 1200);
+          } else if (!S) {
+            const cm = $('centerMsg'); const d = document.getElementById('diag'); cm.textContent = '방을 찾는 중…'; if (d) cm.appendChild(d);
+          }
+        });
+      });
+      ['reconnect', 'offline', 'close', 'error'].forEach(ev => c.on(ev, updateNet));
+      c.on('message', (t, buf) => { if (gen === connGen) onMessage(t, buf); });
+    });
+    clearTimeout(joinTimer);
+    joinTimer = setTimeout(() => {
+      if (gen !== connGen || S) return;
       const cm = $('centerMsg'); cm.textContent = '';
-      cm.appendChild(h('div', { text: settings ? '연결할 수 없어요. 네트워크를 확인해주세요.' : '방을 찾을 수 없어요. 코드를 확인해주세요.' }));
-      cm.appendChild(h('button', { class: 'btn primary', text: '다시 시도', onclick: () => { cm.textContent = '연결 중…'; brokerIdx = 0; connect(settings); } }));
-      if (!settings) toast('방을 찾을 수 없어요', 3000);
-      return;
-    }
-    toast(msg, 2500);
-    brokerIdx = (brokerIdx + 1) % BROKERS.length;
-    const q = new URLSearchParams(); q.set('r', code); if (brokerIdx) q.set('b', brokerIdx); if (devBroker) q.set('dev', devBroker);
-    window.history.replaceState(null, '', '?' + q.toString());
-    connect(settings);
+      const ok = anyConnected();
+      cm.appendChild(h('div', { text: !ok ? '중계 서버에 연결할 수 없어요. 네트워크를 확인해주세요.' : settings ? '방을 만들지 못했어요.' : '방을 찾을 수 없어요. 코드를 확인하거나, 방을 만든 사람이 접속 중인지 확인해주세요.' }));
+      cm.appendChild(h('button', { class: 'btn primary', text: '다시 시도', onclick: () => { cm.textContent = '연결 중…'; connect(settings); } }));
+      renderDiag();
+    }, settings ? 15000 : 12000);
+    updateNet();
+    addRecent();
   }
 
   function setNet(st) { const d = $('netDot'); d.className = 'net-dot ' + st; d.title = { ok: '연결됨', wait: '연결 중', bad: '연결 끊김' }[st]; }
 
   function publish(sfx, obj, retain) {
-    if (!client || !client.connected) return false;
-    client.publish(T(sfx), JSON.stringify(obj), { qos: 1, retain: !!retain });
+    const live = clients.filter(c => c.connected);
+    if (!live.length) return false;
+    const body = JSON.stringify(obj);
+    live.forEach(c => c.publish(T(sfx), body, { qos: 1, retain: !!retain }));
     return true;
   }
 
@@ -214,9 +237,11 @@
     } else if (sfx === 's') {
       if (!m || m.code !== code || !Array.isArray(m.players)) return;
       if (S && m.ver < S.ver) return;
-      if (S && m.ver === S.ver && S.leader && m.leader && m.leader > S.leader) return;
+      if (S && m.ver === S.ver && (!m.leader || !S.leader || m.leader >= S.leader)) return;
       setState(m);
     } else if (sfx === 'a') {
+      if (!m || !m.id || seenActs.has(m.id)) return;
+      seenActs.add(m.id); if (seenActs.size > 500) seenActs.clear();
       if (isLeader()) handleAction(m);
     } else if (sfx === 'h') {
       if (Array.isArray(m)) mergeHistory(m);
@@ -266,7 +291,7 @@
     return on[0];
   }
   function isLeader() {
-    if (!S || !client || !client.connected) return false;
+    if (!S || !anyConnected()) return false;
     if (!createdByMe && Date.now() - connectedAt < 2500) return false; // 다른 사람 신호를 먼저 듣는다
     return leaderPid() === me.pid;
   }
@@ -353,7 +378,7 @@
   // 리더 주기 작업
   setInterval(() => {
     const now = Date.now();
-    if (client && client.connected && now - lastPingSent > PING_MS) sendPing(true);
+    if (anyConnected() && now - lastPingSent > PING_MS) sendPing(true);
     // 내 액션이 반영 안 됐으면 한 번 더 보냄
     if (pending && now - pending.at > 2500 && pending.tries < 3 && S && S.turnSeq === pending.turnSeq) {
       pending.tries++; pending.at = now;
@@ -660,7 +685,7 @@
   });
   $('backBtn').onclick = () => { if (confirm('방에서 나갈까요? 자리는 유지되고, 같은 코드로 다시 들어올 수 있어요.')) exitRoom(); };
   function exitRoom() {
-    if (client) { try { client.end(true); } catch (e) {} client = null; }
+    connGen++; closeAll(); clearTimeout(joinTimer);
     S = null; code = null;
     window.history.replaceState(null, '', location.pathname);
     $('game').classList.add('hidden'); $('lobby').classList.remove('hidden');
@@ -669,7 +694,7 @@
   }
   $('codeBtn').onclick = share;
   function inviteUrl() {
-    const q = new URLSearchParams(); q.set('r', code); if (brokerIdx) q.set('b', brokerIdx); if (devBroker) q.set('dev', devBroker);
+    const q = new URLSearchParams(); q.set('r', code); if (devBroker) q.set('dev', devBroker);
     return location.origin + location.pathname + '?' + q.toString();
   }
   async function share() {
@@ -749,7 +774,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && code) {
       requestWakeLock();
-      if (client && !client.connected) { try { client.reconnect(); } catch (e) {} }
+      clients.forEach(c => { if (!c.connected) { try { c.reconnect(); } catch (e) {} } });
       sendPing(true);
     }
   });

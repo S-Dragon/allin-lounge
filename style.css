@@ -193,3 +193,5 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 
 @media (min-height: 760px) { :root { --card-w: 40px; --seat-w: 84px; } .seat .cards { --card-w: 30px; } }
 @media (min-width: 500px) { :root { --seat-w: 92px; } }
+
+.diag { margin-top: 10px; font-size: 11px; color: rgba(255,255,255,0.6); line-height: 1.6; text-align: left; display: inline-block; }
