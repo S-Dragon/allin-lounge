@@ -204,7 +204,6 @@
       renderDiag();
     }, settings ? 15000 : 12000);
     updateNet();
-    addRecent();
   }
 
   function setNet(st) { const d = $('netDot'); d.className = 'net-dot ' + st; d.title = { ok: '연결됨', wait: '연결 중', bad: '연결 끊김' }[st]; }
@@ -250,6 +249,7 @@
 
   function setState(ns) {
     const prev = S;
+    if (!prev) addRecent();
     S = ns;
     const now = Date.now();
     local.stateAt = now;
