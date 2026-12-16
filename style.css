@@ -251,3 +251,14 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
   .result { padding: 10px 10px 8px; }
   .result .best { --card-w: 32px; }
 }
+
+/* 기록 카드 줄 */
+.hcards { display: flex; flex-wrap: wrap; gap: 10px 14px; padding: 0 12px 10px 54px; }
+.hcards .grp { display: flex; flex-direction: column; gap: 3px; }
+.hcards small { font-size: 10px; color: var(--muted); }
+.hcards .mini { display: flex; gap: 2px; --card-w: 24px; }
+.hcards .card.hl { transform: none; box-shadow: 0 0 0 2px var(--gold); }
+.logline { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.card.tiny { --card-w: 18px; border-radius: 3px; box-shadow: none; }
+.card.tiny .r { font-size: 9px; } .card.tiny .s { font-size: 8px; margin-top: 0; }
+@media (max-width: 380px) { .hcards { padding-left: 12px; } }

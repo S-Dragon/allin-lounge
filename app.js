@@ -63,6 +63,7 @@
   let code = null;
   let S = null;                 // 현재 게임 상태
   let history = [];             // 이 방의 핸드 기록
+  let myHoles = {};             // 핸드 번호 -> 내 카드
   const peers = new Map();      // pid -> {name, last}
   let connectedAt = 0, createdByMe = false, lastPingSent = 0;
   const local = { turnSeq: -1, turnAt: 0, stateAt: 0, resultHand: -1, resultAt: 0, lastBubble: {}, dismissed: -1 };
@@ -128,7 +129,7 @@
   const T = sfx => NS + code + '/' + sfx;
 
   function enterRoom(c, settings) {
-    code = c; S = null; history = store.get('hist.' + code, []); peers.clear();
+    code = c; S = null; history = store.get('hist.' + code, []); myHoles = store.get('myholes.' + code, {}); peers.clear();
     createdByMe = !!settings;
     $('lobby').classList.add('hidden'); $('game').classList.remove('hidden');
     $('codeLbl').textContent = code;
@@ -267,6 +268,12 @@
     if (!prev) addRecent();
     S = ns;
     S.players.forEach(p => { if (!p.bot) watchCoin(p.name); });
+    // 내 카드는 이 폰에 따로 기억 (폴드해도 기록에서 볼 수 있게)
+    const meP = E.player(S, me.pid);
+    if (meP && meP.inHand && S.handNo && !myHoles[S.handNo]) {
+      const hc = E.getHole(S, me.pid);
+      if (hc.length === 2) { myHoles[S.handNo] = hc; const ks = Object.keys(myHoles).map(Number).sort((a, b) => b - a); ks.slice(100).forEach(k => delete myHoles[k]); store.set('myholes.' + code, myHoles); }
+    }
     const now = Date.now();
     local.stateAt = now;
     if (S.turnSeq !== local.turnSeq) { local.turnSeq = S.turnSeq; local.turnAt = now; local.botDelay = 900 + Math.random() * 1600; }
@@ -852,9 +859,39 @@
           h('span', { class: 'no', text: '#' + r.handNo }),
           h('span', { class: 'txt' }, h('b', { text: `🏆 ${names}` }), h('span', { text: w.hand ? w.hand.name : '상대 모두 폴드' })),
           h('span', { class: 'pt' }, h('div', { text: `팟 ${fmt(r.pot)}` }), h('div', { text: new Date(r.time).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }))),
+        cardStrip(r),
         det);
       body.appendChild(row);
     });
+  }
+  // 목록에서 바로 보이는 카드 줄: 승자 패 / 보드 / 내 패
+  function handCards(r, pid) {
+    const p = (r.players || []).find(x => x.pid === pid);
+    if (p && p.cards) return p.cards;
+    if (pid === me.pid && myHoles[r.handNo]) return myHoles[r.handNo];
+    return null;
+  }
+  function cardStrip(r) {
+    const w = r.winners[0] || {};
+    const best = w.hand ? w.hand.cards : [];
+    const strip = h('div', { class: 'hcards' });
+    const wc = handCards(r, w.pid);
+    strip.appendChild(h('div', { class: 'grp' }, h('small', { text: '승자' }),
+      h('span', { class: 'mini' }, wc ? wc.map(c => cardEl(c, best.includes(c) ? 'hl' : '')) : [cardEl(null), cardEl(null)])));
+    if (r.board && r.board.length) strip.appendChild(h('div', { class: 'grp' }, h('small', { text: '보드' }),
+      h('span', { class: 'mini' }, r.board.map(c => cardEl(c, best.length ? (best.includes(c) ? 'hl' : 'dim') : '')))));
+    const mine = w.pid !== me.pid ? handCards(r, me.pid) : null;
+    if (mine) strip.appendChild(h('div', { class: 'grp' }, h('small', { text: '내 패' }), h('span', { class: 'mini' }, mine.map(c => cardEl(c)))));
+    return strip;
+  }
+  // 로그 문장 속 카드 코드(As, Td…)를 카드 그림으로
+  function logLine(text) {
+    const el = h('div', { class: 'logline' });
+    String(text).split(/(\b[2-9TJQKA][shdc]\b)/).forEach(part => {
+      if (/^[2-9TJQKA][shdc]$/.test(part)) el.appendChild(cardEl(part, 'tiny'));
+      else if (part) el.appendChild(document.createTextNode(part));
+    });
+    return el;
   }
   function fillDetail(det, r) {
     if (r.board && r.board.length) det.appendChild(h('div', { class: 'boardline' }, r.board.map(c => cardEl(c))));
@@ -863,12 +900,12 @@
     (r.players || []).slice().sort((a, b) => b.net - a.net).forEach(p => {
       const sh = (r.shown || []).find(x => x.pid === p.pid);
       det.appendChild(h('div', { class: 'prow' },
-        h('span', { class: 'mini' }, p.cards ? p.cards.map(c => cardEl(c)) : [cardEl(null), cardEl(null)]),
+        h('span', { class: 'mini' }, (p.cards || (p.pid === me.pid && myHoles[r.handNo])) ? (p.cards || myHoles[r.handNo]).map(c => cardEl(c, p.folded ? 'dim' : '')) : [cardEl(null), cardEl(null)]),
         h('span', { class: 'nm' }, (winSet.has(p.pid) ? '🏆 ' : '') + p.name, h('small', { text: sh && sh.hand ? sh.hand : (p.folded ? '폴드' : '') })),
         h('span', { class: p.net > 0 ? 'plus' : p.net < 0 ? 'minus' : '', text: (p.net > 0 ? '+' : '') + fmt(p.net) })));
     });
     if (r.pots && r.pots.length > 1) det.appendChild(h('div', { class: 'stat-note', text: r.pots.map((p, i) => `${i === 0 ? '메인' : '사이드' + i} 팟 ${fmt(p.amount)} → ${p.winners.join(', ')}`).join(' · ') }));
-    if (r.log && r.log.length) det.appendChild(h('div', { class: 'log' }, r.log.map(l => h('div', { text: l }))));
+    if (r.log && r.log.length) det.appendChild(h('div', { class: 'log' }, r.log.map(logLine)));
   }
   function renderRank(body) {
     if (!S) { body.appendChild(h('div', { class: 'empty-note', text: '게임 정보가 없어요' })); return; }
