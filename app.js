@@ -522,7 +522,7 @@
         work(s => { if (s.turnSeq !== seq) return false; E.autoAct(s, s.turn); });
       }
     } else if (S.phase === 'result' && S.autoNext) {
-      const resMs = S.result && S.result.showdown ? RESULT_MS + 3500 : RESULT_MS - 1500;
+      const resMs = S.result && S.result.showdown ? RESULT_MS + 1500 : RESULT_MS - 2000;
       if (now - local.resultAt > resMs) {
         work(s => {
           s.players.forEach(p => { if (p.bot && p.stack === 0) { p.stack = s.settings.stack; p.rebuys = (p.rebuys || 0) + 1; } });
@@ -673,26 +673,26 @@
     const D = (el, sec) => { el.style.animationDelay = sec.toFixed(2) + 's'; return el; };
     box.className = 'result ' + (slow ? 'slow' : 'quick');
     box.appendChild(h('button', { class: 'x', text: '✕', onclick: () => { local.dismissed = result.handNo; renderResult(result); } }));
-    box.appendChild(D(h('div', { class: 'trophy sm', text: '🏆' }), 0.3));
+    box.appendChild(D(h('div', { class: 'trophy sm', text: '🏆' }), 0.15));
     const split = result.winners.length > 1;
-    let t = 0.7;
+    let t = 0.4;
     result.winners.forEach(w => {
       const amt = h('div', { class: 'wamt sm', text: '+0 칩' });
       const row = h('div', { class: 'wrow' },
         D(h('div', { class: 'wname sm', text: `${w.name} 승리${split ? '' : '!'}` }), t));
       if (w.hand) {
-        row.appendChild(D(h('div', { class: 'hname stamp', text: w.hand.name }), t + 0.7));
-        const cards = w.hand.cards.map((c, i) => D(cardEl(c, 'slowflip'), t + 1.5 + i * 0.5));
+        row.appendChild(D(h('div', { class: 'hname stamp', text: w.hand.name }), t + 0.4));
+        const cards = w.hand.cards.map((c, i) => D(cardEl(c, 'slowflip'), t + 0.9 + i * 0.3));
         row.appendChild(h('div', { class: 'best' }, cards));
-        t += 1.5 + 5 * 0.5 + 0.4;
+        t += 0.9 + 5 * 0.3 + 0.3;
       } else {
-        row.appendChild(D(h('div', { class: 'hname stamp', text: '상대 모두 폴드' }), t + 0.5));
-        t += 1.0;
+        row.appendChild(D(h('div', { class: 'hname stamp', text: '상대 모두 폴드' }), t + 0.3));
+        t += 0.7;
       }
       row.appendChild(D(amt, t));
-      countUp(amt, w.amount, t, slow ? 1.1 : 0.5);
+      countUp(amt, w.amount, t, slow ? 0.8 : 0.4);
       box.appendChild(row);
-      t += 0.5;
+      t += 0.35;
     });
     const others = result.shown.filter(x => !result.winners.some(w => w.pid === x.pid));
     if (others.length) {
@@ -716,10 +716,59 @@
     requestAnimationFrame(step);
   }
 
+  /* ---------- 족보 확률 ---------- */
+  const CATS = ['하이카드', '원페어', '투페어', '트리플', '스트레이트', '플러시', '풀하우스', '포카드', '스트레이트 플러시'];
+  let oddsOpen = store.get('odds', false), oddsCache = { key: '', probs: null };
+  // 리버까지 갔을 때 내 최종 족보가 될 확률 (플랍·턴은 전부 계산, 프리플랍은 표본 추정)
+  function handOdds(hole, board) {
+    const key = hole.join('') + '|' + board.join('');
+    if (oddsCache.key === key) return oddsCache.probs;
+    const used = new Set(hole.concat(board));
+    const deck = E.newDeck().filter(c => !used.has(c));
+    const cnt = new Array(9).fill(0); let n = 0;
+    const tally = extra => { cnt[E.best5(hole.concat(board, extra)).score[0]]++; n++; };
+    const need = 5 - board.length;
+    if (need <= 0) tally([]);
+    else if (need === 1) deck.forEach(c => tally([c]));
+    else if (need === 2) { for (let i = 0; i < deck.length; i++) for (let j = i + 1; j < deck.length; j++) tally([deck[i], deck[j]]); }
+    else {
+      for (let it = 0; it < 2500; it++) {
+        for (let i = 0; i < need; i++) { const j = i + Math.floor(Math.random() * (deck.length - i)); const t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
+        tally(deck.slice(0, need));
+      }
+    }
+    oddsCache = { key, probs: cnt.map(c => c / n) };
+    return oddsCache.probs;
+  }
+  function renderOdds(hole, folded) {
+    const panel = $('oddsPanel');
+    if (!oddsOpen || hole.length !== 2 || !S || S.phase === 'waiting' || S.phase === 'result') { panel.classList.add('hidden'); return; }
+    const board = S.board || [];
+    const probs = handOdds(hole, board);
+    const cur = board.length >= 3 ? E.best5(hole.concat(board)).score[0] : (hole[0][0] === hole[1][0] ? 1 : 0);
+    panel.textContent = '';
+    panel.appendChild(h('div', { class: 'odds-head' },
+      h('b', { text: board.length >= 5 ? '최종 족보' : '리버까지 내 족보 확률' }),
+      h('button', { text: '✕', 'aria-label': '닫기', onclick: () => { oddsOpen = false; store.set('odds', false); renderDock(E.player(S, me.pid)); } })));
+    for (let c = 8; c >= 0; c--) {
+      const p = probs[c];
+      if (!p) continue;
+      const pct = p * 100;
+      const txt = pct >= 99.95 ? '100%' : pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%';
+      panel.appendChild(h('div', { class: 'odds-row' + (c === cur ? ' cur' : '') },
+        h('span', { class: 'nm', text: CATS[c] }),
+        h('span', { class: 'bar' }, h('i', { style: `width:${Math.max(2, pct).toFixed(1)}%` })),
+        h('span', { class: 'pc', text: txt })));
+    }
+    panel.appendChild(h('div', { class: 'odds-note', text: (board.length === 0 ? '프리플랍은 추정값이에요. ' : '') + (folded ? '폴드한 패 기준이에요.' : '노란 줄이 지금 내 족보예요.') }));
+    panel.classList.remove('hidden');
+  }
+
   function renderDock(mine) {
     const info = $('myInfo'); info.textContent = '';
     const acts = $('actions');
     if (!mine) {
+      $('oddsPanel').classList.add('hidden');
       info.appendChild(h('div', { class: 'meta' }, '관전 중 · ', h('b', { text: me.name })));
       acts.textContent = '';
       acts.appendChild(h('div', { class: 'msg', text: S.players.length >= E.MAX_SEATS ? '자리가 꽉 찼어요. 관전 중이에요' : '빈 자리를 눌러 게임에 참여하세요' }));
@@ -734,6 +783,9 @@
       h('b', { text: mine.name }), ` · 칩 ${fmt(mine.stack)}`,
       walletOf(mine) != null ? h('span', { class: 'coin-chip', text: `누적 ${walletOf(mine) > 0 ? '+' : ''}${fmt(walletOf(mine))}` }) : null,
       hn ? h('span', { class: 'hn', text: hn }) : null));
+    if (hole.length === 2) info.appendChild(h('button', { class: 'odds-btn' + (oddsOpen ? ' on' : ''), text: '📊 확률',
+      onclick: () => { oddsOpen = !oddsOpen; store.set('odds', oddsOpen); renderDock(mine); } }));
+    renderOdds(hole, mine.folded);
 
     const L = E.legal(S, me.pid);
     const sig = L ? `${S.turnSeq}|${raiseOpen}` : `${S.phase}|${S.turn}|${mine.stack}|${mine.sitOut}|${mine.folded}`;
