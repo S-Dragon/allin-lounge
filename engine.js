@@ -194,15 +194,16 @@
     return null;
   }
 
-  function addPlayer(s, pid, name, seat) {
+  function addPlayer(s, pid, name, seat, stack) {
     if (player(s, pid)) { const p = player(s, pid); p.name = name || p.name; return { ok: true }; }
     const free = freeSeats(s);
     if (!free.length) return { ok: false, err: '자리가 꽉 찼어요' };
     if (seat == null || !free.includes(seat)) seat = free[0];
-    // 앉을 때마다 시작 칩으로 고정 (이전 손익은 bank에 누적 기록)
+    // 들고 올 칩: 누적 코인이 시작 칩보다 많으면 그 금액, 아니면 시작 칩
+    const buyin = Math.max(s.settings.stack, Math.floor(Number(stack) || 0));
     s.players.push({
       pid, name: String(name || '플레이어').slice(0, 12), seat,
-      stack: s.settings.stack,
+      stack: buyin, buyin,
       rebuys: 0,
       bet: 0, total: 0, folded: false, allin: false, inHand: false, acted: false,
       sitOut: false, away: false
@@ -219,7 +220,7 @@
       else { p.folded = true; checkHandEnd(s); }
     }
     const prevNet = (s.bank[pid] && s.bank[pid].net) || 0;
-    s.bank[pid] = { name: p.name, bot: !!p.bot, net: prevNet + p.stack - s.settings.stack * (1 + (p.rebuys || 0)) };
+    s.bank[pid] = { name: p.name, bot: !!p.bot, net: prevNet + p.stack - (p.buyin || s.settings.stack) - s.settings.stack * (p.rebuys || 0) };
     // 이미 낸 칩은 팟에 남김
     if (p.inHand && s.phase !== 'waiting' && s.phase !== 'result') {
       s.deadPot = (s.deadPot || 0) + p.total;

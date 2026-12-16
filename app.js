@@ -132,6 +132,7 @@
   function enterRoom(c, settings) {
     code = c; S = null; history = store.get('hist.' + code, []); myHoles = store.get('myholes.' + code, {}); peers.clear();
     createdByMe = !!settings;
+    watchCoin(me.name);
     $('lobby').classList.add('hidden'); $('game').classList.remove('hidden');
     $('codeLbl').textContent = code;
     const q = new URLSearchParams(); q.set('r', code); if (devBroker) q.set('dev', devBroker);
@@ -201,7 +202,7 @@
           }
           if (settings) {
             // 만든 사람: 첫 서버가 붙고 잠깐 기다렸다가 생성 (다른 서버도 붙을 시간)
-            setTimeout(tryCreate, 1200);
+            setTimeout(tryCreate, coins[coinKey(me.name)] ? 300 : 2000);
           } else if (!S) {
             const cm = $('centerMsg'); const d = document.getElementById('diag'); cm.textContent = '방을 찾는 중…'; if (d) cm.appendChild(d);
           }
@@ -399,7 +400,7 @@
 
   function createRoom(settings) {
     S = E.newState(code, settings);
-    E.addPlayer(S, me.pid, me.name, 0);
+    E.addPlayer(S, me.pid, me.name, 0, coinOf(me.name) || 0);
     S.host = me.pid;
     addRecent();
     publish('h', [], true);
@@ -416,7 +417,8 @@
       switch (a.type) {
         case 'sit': {
           if (pl) { pl.name = String(a.name || pl.name).slice(0, 12); pl.away = false; break; }
-          const r = E.addPlayer(s, a.pid, a.name, a.seat);
+          const known = coinOf(a.name);
+          const r = E.addPlayer(s, a.pid, a.name, a.seat, known != null && coins[coinKey(a.name)] ? known : (Number(a.coins) || 0));
           if (!r.ok) { err = r.err; return false; }
           break;
         }
@@ -564,7 +566,7 @@
       if (!p) {
         if (!mine && S.players.length < E.MAX_SEATS) {
           seatsEl.appendChild(h('div', { class: 'seat empty-seat', style: `left:${pos.x}%;top:${pos.y}%` },
-            h('button', { onclick: () => sendAction({ type: 'sit', name: me.name, seat }) }, h('div', { class: 'plate', text: '+ 앉기' }))));
+            h('button', { onclick: () => sendAction({ type: 'sit', name: me.name, seat, coins: coinOf(me.name) || 0 }) }, h('div', { class: 'plate', text: '+ 앉기' }))));
         }
         continue;
       }
@@ -952,7 +954,7 @@
     S.players.forEach(p => {
       const r = rows.get(p.pid) || { pid: p.pid, net: 0 };
       r.name = p.name; r.here = true; r.bot = p.bot; r.stack = p.stack; r.rebuys = p.rebuys || 0;
-      r.net += p.stack - S.settings.stack * (1 + r.rebuys);
+      r.net += p.stack - (p.buyin || S.settings.stack) - S.settings.stack * r.rebuys;
       rows.set(p.pid, r);
     });
     const list = [...rows.values()];
@@ -966,7 +968,7 @@
         h('td', { text: r.here ? fmt(r.stack) : '-' }), h('td', { text: r.wins }),
         h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) }),
         h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) })))));
-    body.appendChild(h('div', { class: 'stat-note', text: `앉을 때마다 ${fmt(S.settings.stack)}칩으로 시작해요. 손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 코인이에요. 앉으면 들고 온 칩만큼 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
+    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 코인이에요. 누적이 시작 칩보다 많으면 전부 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }
