@@ -19,6 +19,7 @@
   const RESULT_MS = 7000;
   const RUNOUT_MS = 1400;
   const AWAY_TURN_MS = 4000;
+  const REMOVE_AWAY_MS = 45000;
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
   /* ---------- 유틸 ---------- */
@@ -425,6 +426,12 @@
           E.player(s, bid).bot = true;
           break;
         }
+        case 'kick': {
+          const t = E.player(s, a.target);
+          if (!pl || !t || t.bot || !t.away) { err = '연결이 끊긴 사람만 내보낼 수 있어요'; return false; }
+          E.removePlayer(s, t.pid);
+          break;
+        }
         case 'kickbot': {
           const bots = s.players.filter(x => x.bot);
           if (!bots.length) { err = '내보낼 봇이 없어요'; return false; }
@@ -475,7 +482,11 @@
     const on = onlineSet();
     // 자리 비움 표시 갱신
     const awayChanges = S.players.filter(p => !p.bot && p.away !== !on.has(p.pid));
-    if (awayChanges.length) work(s => { s.players.forEach(p => { if (!p.bot) p.away = !on.has(p.pid); }); });
+    if (awayChanges.length) work(s => { s.players.forEach(p => { if (!p.bot) { const a = !on.has(p.pid); if (a && !p.away) p.awayAt = Date.now(); p.away = a; } }); });
+    // 연결이 끊긴 지 오래된 사람은 자리에서 뺀다 (진행 중인 핸드는 폴드 처리된 뒤)
+    const gone = S.players.filter(p => !p.bot && p.away && now - (p.awayAt || now) > REMOVE_AWAY_MS &&
+      (!p.inHand || p.folded || S.phase === 'waiting' || S.phase === 'result') && S.turn !== p.pid);
+    if (gone.length) work(s => { gone.forEach(g => { if (E.player(s, g.pid)) E.removePlayer(s, g.pid); }); });
     const betting = ['preflop', 'flop', 'turn', 'river'].includes(S.phase);
     if (betting && S.runout) {
       if (now - local.stateAt > RUNOUT_MS) work(s => { E.runoutStep(s); });
@@ -570,7 +581,7 @@
       if (winnerPids.has(p.pid)) tag = h('span', { class: 'tag win', text: '+' + fmt(result.winners.find(w => w.pid === p.pid).amount) });
       else if (p.inHand && p.allin && S.phase !== 'waiting') tag = h('span', { class: 'tag allin', text: '올인' });
       else if (p.inHand && p.folded && S.phase !== 'waiting') tag = h('span', { class: 'tag', text: '폴드' });
-      else if (p.away) tag = h('span', { class: 'tag', text: '연결 끊김' });
+      else if (p.away) tag = h('span', { class: 'tag kick', text: mine ? '끊김 · 내보내기' : '연결 끊김' });
       else if (p.sitOut) tag = h('span', { class: 'tag', text: '자리 비움' });
       else if (p.stack === 0 && !p.inHand) tag = h('span', { class: 'tag', text: '칩 없음' });
       let timer = null;
@@ -585,7 +596,9 @@
         bubble = h('div', { class: 'bubble', text: S.lastAction.text });
         local.lastBubble = { pid: p.pid, at: Date.now() };
       }
-      const el = h('div', { class: cls.join(' '), style: `left:${pos.x}%;top:${pos.y}%` },
+      const canKick = mine && !isMe && !p.bot && p.away;
+      const el = h('div', { class: cls.join(' '), style: `left:${pos.x}%;top:${pos.y}%`,
+        onclick: canKick ? () => { if (confirm(`연결이 끊긴 ${p.name} 님을 내보낼까요?`)) sendAction({ type: 'kick', target: p.pid }); } : null },
         bubble, cards,
         h('div', { class: 'plate' },
           S.dealerSeat === p.seat && S.phase !== 'waiting' ? h('div', { class: 'dealer', text: 'D' }) : null,
@@ -823,8 +836,14 @@
     }
     if (act === 'exit') exitRoom();
   });
-  $('backBtn').onclick = () => { if (confirm('방에서 나갈까요? 자리는 유지되고, 같은 코드로 다시 들어올 수 있어요.')) exitRoom(); };
+  $('backBtn').onclick = () => { if (confirm('방에서 나갈까요? 같은 코드로 다시 들어오면 새로 앉을 수 있어요.')) exitRoom(); };
   function exitRoom() {
+    // 자리에서 일어나고 나서 연결을 끊는다
+    if (S && E.player(S, me.pid)) {
+      sendAction({ type: 'leave' });
+      const cs = clients; clients = [];
+      setTimeout(() => cs.forEach(c => { try { c.end(false); } catch (e) {} }), 1200);
+    }
     connGen++; closeAll(); clearTimeout(joinTimer);
     S = null; code = null;
     window.history.replaceState(null, '', location.pathname);

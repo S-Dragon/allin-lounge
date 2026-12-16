@@ -264,3 +264,6 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .card.tiny { --card-w: 18px; border-radius: 3px; box-shadow: none; }
 .card.tiny .r { font-size: 9px; } .card.tiny .s { font-size: 8px; margin-top: 0; }
 @media (max-width: 380px) { .hcards { padding-left: 12px; } }
+
+.seat .tag.kick { background: #5a2a33; }
+.seat.away { cursor: pointer; }
