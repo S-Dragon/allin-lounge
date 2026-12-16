@@ -394,7 +394,7 @@
     addRecent();
     publish('h', [], true);
     commit();
-    toast('방이 만들어졌어요! 공유 버튼으로 친구를 초대하세요', 3000);
+    toast('방이 만들어졌어요! 공유로 친구를 초대하세요', 2500);
   }
 
   function handleAction(a) {
@@ -750,16 +750,26 @@
     const step = S.settings.bb;
     const clamp = v => Math.max(L.minTo, Math.min(L.maxTo, Math.round(v)));
     raiseVal = clamp(raiseVal);
-    const amt = h('div', { class: 'amt', text: fmt(raiseVal) });
+    const amt = h('input', { class: 'amt', type: 'number', inputmode: 'numeric', pattern: '[0-9]*', min: L.minTo, max: L.maxTo, step: 1, value: raiseVal, 'aria-label': '레이즈 금액' });
     const range = h('input', { type: 'range', min: L.minTo, max: L.maxTo, step: 1, value: raiseVal });
     const goBtn = h('button', { class: 'act raise' });
-    const upd = () => { amt.textContent = fmt(raiseVal); range.value = raiseVal; goBtn.textContent = raiseVal >= L.maxTo ? `올인 ${fmt(raiseVal)}` : `${S.curBet === 0 ? '벳' : '레이즈'} ${fmt(raiseVal)}`; };
+    const upd = (fromInput) => { if (!fromInput) amt.value = raiseVal; range.value = raiseVal; goBtn.textContent = raiseVal >= L.maxTo ? `올인 ${fmt(raiseVal)}` : `${S.curBet === 0 ? '벳' : '레이즈'} ${fmt(raiseVal)}`; };
     range.addEventListener('input', () => { raiseVal = clamp(Number(range.value)); upd(); });
+    // 숫자 직접 입력: 입력 중엔 그대로 두고, 끝나면 최소~최대 사이로 맞춤
+    amt.addEventListener('focus', () => amt.select());
+    amt.addEventListener('input', () => {
+      const v = Math.floor(Number(amt.value));
+      if (v) { raiseVal = Math.max(L.minTo, Math.min(L.maxTo, v)); upd(true); }
+      if (v > L.maxTo) { amt.value = L.maxTo; }
+    });
+    amt.addEventListener('blur', () => { raiseVal = clamp(Number(amt.value) || L.minTo); upd(); });
+    amt.addEventListener('keydown', e => { if (e.key === 'Enter') { amt.blur(); goBtn.click(); } });
     const potAfterCall = L.pot + L.toCall;
     const presets = [
       ['최소', L.minTo], ['½ 팟', S.curBet + potAfterCall / 2], ['팟', S.curBet + potAfterCall], ['올인', L.maxTo]
     ];
-    goBtn.onclick = () => { sendAction(raiseVal >= L.maxTo ? { type: 'allin' } : { type: 'raise', to: raiseVal }); raiseOpen = false; };
+    goBtn.onclick = () => {
+      raiseVal = clamp(Number(amt.value) || raiseVal); sendAction(raiseVal >= L.maxTo ? { type: 'allin' } : { type: 'raise', to: raiseVal }); raiseOpen = false; };
     acts.appendChild(h('div', { class: 'raise-panel' },
       h('div', { class: 'presets' }, presets.map(([lbl, v]) => h('button', { onclick: () => { raiseVal = clamp(v); upd(); } }, lbl))),
       h('div', { class: 'row' },

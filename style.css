@@ -159,7 +159,9 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .raise-panel .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
 .raise-panel .presets button { padding: 9px 2px; border-radius: 10px; background: rgba(255,255,255,0.08); font-size: 13px; font-weight: 700; }
 .raise-panel input[type=range] { flex: 1; accent-color: var(--gold); height: 30px; }
-.raise-panel .amt { min-width: 76px; text-align: center; font-weight: 900; color: var(--gold); font-size: 16px; }
+.raise-panel .amt { width: 88px; min-width: 0; text-align: center; font-weight: 900; color: var(--gold); font-size: 16px; padding: 8px 4px; border-radius: 10px; border: 1px solid rgba(242,193,78,0.5); background: rgba(0,0,0,0.3); outline: none; -moz-appearance: textfield; }
+.raise-panel .amt::-webkit-outer-spin-button, .raise-panel .amt::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.raise-panel .amt:focus { border-color: var(--gold); }
 .raise-panel .step { width: 36px; height: 36px; border-radius: 10px; background: rgba(255,255,255,0.08); font-weight: 900; }
 .raise-panel .go { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 8px; }
 
