@@ -313,9 +313,18 @@
     const key = coinKey(name);
     if (coinSubs[key]) return;
     coinSubs[key] = Date.now();
+    setTimeout(() => { if (S && !coins[key]) renderDock(E.player(S, me.pid)); }, 4200);
     clients.forEach(c => { if (c.connected) c.subscribe(coinTopic(key), { qos: 1 }); });
   }
   function coinOf(name) { const r = coins[coinKey(name)]; return r ? r.coins : (coinSubs[coinKey(name)] && Date.now() - coinSubs[coinKey(name)] > 4000 ? 0 : null); }
+  // 지갑 방식: 앉을 때 들고 온 칩만큼 누적에서 빠지고, 일어나면 남은 칩이 돌아온다.
+  // (저장값은 핸드 손익 합계라서, 탭을 그냥 닫아도 테이블 위 칩을 잃지 않음)
+  function walletOf(p) {
+    const c = coinOf(p.name);
+    if (c == null) return null;
+    const playing = p.inHand && S && S.phase !== 'waiting' && S.phase !== 'result';
+    return c - (playing && p.startStack != null ? p.startStack : p.stack);
+  }
   function onCoin(key, m) {
     if (!m || typeof m.coins !== 'number') return;
     const cur = coins[key];
@@ -721,7 +730,7 @@
     else if (hole.length === 2) hn = hole[0][0] === hole[1][0] ? '포켓 페어' : null;
     info.appendChild(h('div', { class: 'meta' },
       h('b', { text: mine.name }), ` · 칩 ${fmt(mine.stack)}`,
-      coinOf(mine.name) != null ? h('span', { class: 'coin-chip', text: `누적 ${coinOf(mine.name) > 0 ? '+' : ''}${fmt(coinOf(mine.name))}` }) : null,
+      walletOf(mine) != null ? h('span', { class: 'coin-chip', text: `누적 ${walletOf(mine) > 0 ? '+' : ''}${fmt(walletOf(mine))}` }) : null,
       hn ? h('span', { class: 'hn', text: hn }) : null));
 
     const L = E.legal(S, me.pid);
@@ -947,7 +956,7 @@
       rows.set(p.pid, r);
     });
     const list = [...rows.values()];
-    list.forEach(r => { r.wins = history.filter(x => x.winners.some(w => w.pid === r.pid)).length; r.coins = r.bot ? null : coinOf(r.name); });
+    list.forEach(r => { r.wins = history.filter(x => x.winners.some(w => w.pid === r.pid)).length; const sp = r.here && E.player(S, r.pid); r.coins = r.bot ? null : (sp ? walletOf(sp) : coinOf(r.name)); });
     list.sort((a, b) => b.net - a.net);
     body.appendChild(h('div', { class: 'stat-title', text: '이 방 순위' }));
     body.appendChild(h('table', { class: 'rank-table' },
@@ -957,7 +966,7 @@
         h('td', { text: r.here ? fmt(r.stack) : '-' }), h('td', { text: r.wins }),
         h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) }),
         h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) })))));
-    body.appendChild(h('div', { class: 'stat-note', text: `앉을 때마다 ${fmt(S.settings.stack)}칩으로 시작해요. 손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 손익 합계예요. 지금까지 ${history.length}핸드 진행.` }));
+    body.appendChild(h('div', { class: 'stat-note', text: `앉을 때마다 ${fmt(S.settings.stack)}칩으로 시작해요. 손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 코인이에요. 앉으면 들고 온 칩만큼 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }
