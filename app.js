@@ -384,6 +384,7 @@
     S = E.newState(code, settings);
     E.addPlayer(S, me.pid, me.name, 0);
     S.host = me.pid;
+    addRecent();
     publish('h', [], true);
     commit();
     toast('방이 만들어졌어요! 공유 버튼으로 친구를 초대하세요', 3000);
