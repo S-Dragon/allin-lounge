@@ -275,6 +275,7 @@
       mergeHistory([S.result]);
     }
     if (pending && (S.turnSeq !== pending.turnSeq || S.turn !== me.pid)) pending = null;
+    if (S.turn !== me.pid) raiseOpen = false;
     if (S.turn === me.pid && (!prev || prev.turn !== me.pid || prev.turnSeq !== S.turnSeq)) {
       raiseOpen = false;
       if (navigator.vibrate) try { navigator.vibrate(120); } catch (e) {}
