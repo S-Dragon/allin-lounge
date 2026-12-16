@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const E = window.Engine;
+  const Bot = window.Bot;
   const fmt = E.fmt;
 
   /* ---------- 설정 ---------- */
@@ -186,6 +187,8 @@
         if (gen !== connGen) return;
         diag[hn] = '연결됨'; renderDiag();
         updateNet();
+        const coinTopics = Object.keys(coinSubs).map(coinTopic);
+        if (coinTopics.length) c.subscribe(coinTopics, { qos: 1 });
         c.subscribe([T('s'), T('a'), T('p'), T('h')], { qos: 1 }, () => {
           if (gen !== connGen) return;
           if (!firstOk) { firstOk = true; connectedAt = Date.now(); }
@@ -237,6 +240,7 @@
   function onMessage(topic, buf) {
     let m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
     const sfx = topic.slice(topic.lastIndexOf('/') + 1);
+    if (topic.indexOf(NS + '_coins/') === 0) { onCoin(sfx, m); return; }
     if (sfx === 'p') {
       if (!m || !m.pid || m.pid === me.pid) return;
       if (m.errTo === me.pid && m.err) toast(String(m.err).slice(0, 60));
@@ -262,9 +266,10 @@
     const prev = S;
     if (!prev) addRecent();
     S = ns;
+    S.players.forEach(p => { if (!p.bot) watchCoin(p.name); });
     const now = Date.now();
     local.stateAt = now;
-    if (S.turnSeq !== local.turnSeq) { local.turnSeq = S.turnSeq; local.turnAt = now; }
+    if (S.turnSeq !== local.turnSeq) { local.turnSeq = S.turnSeq; local.turnAt = now; local.botDelay = 900 + Math.random() * 1600; }
     if (S.phase === 'result' && S.result && local.resultHand !== S.result.handNo) {
       local.resultHand = S.result.handNo; local.resultAt = now;
       mergeHistory([S.result]);
@@ -285,6 +290,49 @@
     history = [...byNo.values()].sort((a, b) => b.time - a.time).slice(0, 200);
     store.set('hist.' + code, history.slice(0, 100));
     if (!$('histModal').classList.contains('hidden')) renderHistory();
+  }
+
+  /* ---------- 닉네임별 누적 코인 (중계 서버에 보관) ---------- */
+  const coins = {};      // key -> {name, coins, hands, wins}
+  const coinSubs = {};   // key -> 구독 시각
+  function coinKey(name) {
+    return Array.from(new TextEncoder().encode(String(name).trim())).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  const coinTopic = key => NS + '_coins/' + key;
+  function watchCoin(name) {
+    if (!name) return;
+    const key = coinKey(name);
+    if (coinSubs[key]) return;
+    coinSubs[key] = Date.now();
+    clients.forEach(c => { if (c.connected) c.subscribe(coinTopic(key), { qos: 1 }); });
+  }
+  function coinOf(name) { const r = coins[coinKey(name)]; return r ? r.coins : (coinSubs[coinKey(name)] && Date.now() - coinSubs[coinKey(name)] > 4000 ? 0 : null); }
+  function onCoin(key, m) {
+    if (!m || typeof m.coins !== 'number') return;
+    const cur = coins[key];
+    if (cur && (cur.updated || 0) > (m.updated || 0)) return;
+    coins[key] = m;
+    if (!$('histModal').classList.contains('hidden') && histTab === 'rank') renderHistory();
+    if (S) renderDock(E.player(S, me.pid));
+  }
+  function recordCoins(result) {
+    // 리더만 호출: 이 핸드 손익을 닉네임별 누적 코인에 더한다
+    const humans = (result.players || []).filter(p => !String(p.pid).startsWith('bot_'));
+    humans.forEach(p => watchCoin(p.name));
+    const apply = () => humans.forEach(p => {
+      const key = coinKey(p.name);
+      const prev = coins[key] || { name: p.name, coins: 0, hands: 0, wins: 0 };
+      const won = result.winners.some(w => w.pid === p.pid);
+      const rec = { name: p.name, coins: prev.coins + p.net, hands: (prev.hands || 0) + 1, wins: (prev.wins || 0) + (won ? 1 : 0), updated: Date.now() };
+      coins[key] = rec;
+      publishRaw(coinTopic(key), rec, true);
+    });
+    const allKnown = humans.every(p => coins[coinKey(p.name)] || Date.now() - coinSubs[coinKey(p.name)] > 4000);
+    if (allKnown) apply(); else setTimeout(apply, 4000);
+  }
+  function publishRaw(topic, obj, retain) {
+    const body = JSON.stringify(obj);
+    clients.forEach(c => { if (c.connected) c.publish(topic, body, { qos: 1, retain: !!retain }); });
   }
 
   /* ---------- 리더 (진행 담당) ---------- */
@@ -322,10 +370,14 @@
     if (S.phase === 'result' && S.result && S.result.handNo !== prevHand) {
       const list = [S.result].concat(history.filter(x => !(x.handNo === S.result.handNo && x.time === S.result.time))).slice(0, 40);
       publish('h', list, true);
+      recordCoins(S.result);
     }
     commit();
     return out;
   }
+
+  // 사람 1명 이상 + 총 2명 이상이어야 진행 (봇끼리만 돌지 않게)
+  function canPlay(s) { return E.canStart(s) && s.players.some(p => !p.bot && E.eligible(p)); }
 
   function createRoom(settings) {
     S = E.newState(code, settings);
@@ -356,10 +408,25 @@
           if (pl.inHand && s.phase !== 'result' && s.phase !== 'waiting') { err = '핸드가 끝난 뒤에 받을 수 있어요'; return false; }
           pl.stack = s.settings.stack; pl.rebuys = (pl.rebuys || 0) + 1; break;
         case 'sitout': if (!pl) return false; pl.sitOut = !!a.val; break;
+        case 'addbot': {
+          if (!pl) { err = '자리에 앉은 사람만 봇을 부를 수 있어요'; return false; }
+          if (!E.freeSeats(s).length) { err = '빈 자리가 없어요'; return false; }
+          const bid = 'bot_' + uid();
+          E.addPlayer(s, bid, Bot.pickName(s));
+          E.player(s, bid).bot = true;
+          break;
+        }
+        case 'kickbot': {
+          const bots = s.players.filter(x => x.bot);
+          if (!bots.length) { err = '내보낼 봇이 없어요'; return false; }
+          const target = bots.find(x => !x.inHand || x.folded || s.phase === 'waiting' || s.phase === 'result') || bots[bots.length - 1];
+          E.removePlayer(s, target.pid);
+          break;
+        }
         case 'rename': if (!pl) return false; pl.name = String(a.name || pl.name).slice(0, 12); break;
         case 'start':
           if (s.phase !== 'waiting' && s.phase !== 'result') return false;
-          if (!E.canStart(s)) { err = '칩이 있는 참가자가 2명 이상 필요해요'; return false; }
+          if (!canPlay(s)) { err = '칩이 있는 참가자가 2명 이상 필요해요 (봇을 추가해 보세요)'; return false; }
           E.startHand(s); break;
         case 'fold': case 'check': case 'call': case 'raise': case 'allin': {
           if (a.turnSeq !== s.turnSeq) return false;
@@ -398,8 +465,8 @@
     if (!isLeader()) { tick(); return; }
     const on = onlineSet();
     // 자리 비움 표시 갱신
-    const awayChanges = S.players.filter(p => p.away !== !on.has(p.pid));
-    if (awayChanges.length) work(s => { s.players.forEach(p => { p.away = !on.has(p.pid); }); });
+    const awayChanges = S.players.filter(p => !p.bot && p.away !== !on.has(p.pid));
+    if (awayChanges.length) work(s => { s.players.forEach(p => { if (!p.bot) p.away = !on.has(p.pid); }); });
     const betting = ['preflop', 'flop', 'turn', 'river'].includes(S.phase);
     if (betting && S.runout) {
       if (now - local.stateAt > RUNOUT_MS) work(s => { E.runoutStep(s); });
@@ -408,18 +475,31 @@
       const elapsed = now - local.turnAt;
       const limit = S.settings.turnSecs > 0 ? S.settings.turnSecs * 1000 + 800 : Infinity;
       if (!tp) { /* 떠난 사람 차례는 엔진이 처리 */ }
+      else if (tp.bot) {
+        if (elapsed > local.botDelay) {
+          const seq = S.turnSeq;
+          work(s => {
+            if (s.turnSeq !== seq) return false;
+            const a = Bot.decide(s, s.turn) || { type: 'fold' };
+            const r = E.applyAction(s, s.turn, a);
+            if (!r.ok) E.autoAct(s, s.turn);
+          });
+        }
+      }
       else if ((tp.away && elapsed > AWAY_TURN_MS) || (tp.sitOut && elapsed > 1500) || elapsed > limit) {
         const seq = S.turnSeq;
         work(s => { if (s.turnSeq !== seq) return false; E.autoAct(s, s.turn); });
       }
     } else if (S.phase === 'result' && S.autoNext) {
-      if (now - local.resultAt > RESULT_MS) {
+      const resMs = S.result && S.result.showdown ? RESULT_MS + 3500 : RESULT_MS - 1500;
+      if (now - local.resultAt > resMs) {
         work(s => {
-          if (E.canStart(s)) E.startHand(s);
+          s.players.forEach(p => { if (p.bot && p.stack === 0) { p.stack = s.settings.stack; p.rebuys = (p.rebuys || 0) + 1; } });
+          if (canPlay(s)) E.startHand(s);
           else { s.phase = 'waiting'; s.result = s.result; }
         });
       }
-    } else if (S.phase === 'waiting' && S.autoNext && E.canStart(S) && now - local.stateAt > 3000) {
+    } else if (S.phase === 'waiting' && S.autoNext && canPlay(S) && now - local.stateAt > 3000) {
       work(s => { E.startHand(s); });
     }
     tick();
@@ -429,7 +509,7 @@
   function seatPos(idx, n) {
     // idx 0 = 아래 가운데, 시계방향으로 n칸 균등 배치
     const ang = (90 + idx * 360 / n) * Math.PI / 180;
-    return { x: 50 + 40 * Math.cos(ang), y: 49 + 43 * Math.sin(ang) };
+    return { x: 50 + 40 * Math.cos(ang), y: 50 + 39 * Math.sin(ang) };
   }
 
   function render(prev) {
@@ -500,7 +580,7 @@
         bubble, cards,
         h('div', { class: 'plate' },
           S.dealerSeat === p.seat && S.phase !== 'waiting' ? h('div', { class: 'dealer', text: 'D' }) : null,
-          h('div', { class: 'name', text: (isMe ? '나 · ' : '') + p.name }),
+          h('div', { class: 'name', text: (isMe ? '나 · ' : '') + (p.bot ? '🤖 ' + p.name.replace(/^봇 /, '') : p.name) }),
           h('div', { class: 'stack', text: fmt(p.stack) }),
           timer, tag),
         handName);
@@ -535,9 +615,12 @@
     if (S.phase === 'waiting') {
       const n = S.players.length;
       cm.appendChild(h('div', { text: n < 2 ? `친구를 기다리는 중 (${n}/9)` : `${n}명 참가 중` }));
-      if (mine && E.canStart(S)) cm.appendChild(h('button', { class: 'btn primary', text: S.autoNext ? '곧 시작해요…' : '게임 시작', onclick: () => sendAction({ type: 'start' }) }));
+      if (mine && canPlay(S)) cm.appendChild(h('button', { class: 'btn primary', text: S.autoNext ? '곧 시작해요…' : '게임 시작', onclick: () => sendAction({ type: 'start' }) }));
       else if (!mine) cm.appendChild(h('div', { text: '빈 자리를 눌러 앉으세요' }));
-      else if (n < 2) cm.appendChild(h('button', { class: 'btn primary', text: '초대 링크 보내기', onclick: share }));
+      else if (n < 2) {
+        cm.appendChild(h('button', { class: 'btn primary', text: '초대 링크 보내기', onclick: share }));
+        cm.appendChild(h('button', { class: 'btn ghost', style: 'margin-left:6px', text: '🤖 봇 추가', onclick: () => sendAction({ type: 'addbot' }) }));
+      }
     } else if (S.runout) cm.textContent = '올인! 카드를 공개합니다';
 
     renderResult(result);
@@ -546,36 +629,58 @@
     tick();
   }
 
+  // 결과 연출: 슬로우모션으로 하나씩 공개
   function renderResult(result) {
-    const box = $('result');
-    if (!result || local.dismissed === result.handNo) { box.classList.add('hidden'); box.textContent = ''; return; }
+    const box = $('result'), veil = $('veil');
+    if (!result || local.dismissed === result.handNo) { box.classList.add('hidden'); veil.classList.add('hidden'); box.textContent = ''; return; }
     if (box.dataset.hand === String(result.handNo) && !box.classList.contains('hidden')) return;
     box.dataset.hand = result.handNo;
     box.textContent = '';
+    const slow = !!result.showdown;
+    const D = (el, sec) => { el.style.animationDelay = sec.toFixed(2) + 's'; return el; };
+    box.className = 'result ' + (slow ? 'slow' : 'quick');
     box.appendChild(h('button', { class: 'x', text: '✕', onclick: () => { local.dismissed = result.handNo; renderResult(result); } }));
-    box.appendChild(h('div', { class: 'trophy', text: '🏆' }));
-    const shownMap = new Map(result.shown.map(x => [x.pid, x]));
+    box.appendChild(D(h('div', { class: 'trophy sm', text: '🏆' }), 0.3));
     const split = result.winners.length > 1;
+    let t = 0.7;
     result.winners.forEach(w => {
+      const amt = h('div', { class: 'wamt sm', text: '+0 칩' });
       const row = h('div', { class: 'wrow' },
-        h('div', { class: 'wname', text: `${w.name} 승리${split ? '' : '!'}` }),
-        h('div', { class: 'wamt', text: `+${fmt(w.amount)} 칩` }));
+        D(h('div', { class: 'wname sm', text: `${w.name} 승리${split ? '' : '!'}` }), t));
       if (w.hand) {
-        row.appendChild(h('div', { class: 'hname', text: w.hand.name }));
-        row.appendChild(h('div', { class: 'best' }, w.hand.cards.map(c => cardEl(c))));
+        row.appendChild(D(h('div', { class: 'hname stamp', text: w.hand.name }), t + 0.7));
+        const cards = w.hand.cards.map((c, i) => D(cardEl(c, 'slowflip'), t + 1.5 + i * 0.5));
+        row.appendChild(h('div', { class: 'best' }, cards));
+        t += 1.5 + 5 * 0.5 + 0.4;
       } else {
-        row.appendChild(h('div', { class: 'hname', text: '상대 모두 폴드' }));
+        row.appendChild(D(h('div', { class: 'hname stamp', text: '상대 모두 폴드' }), t + 0.5));
+        t += 1.0;
       }
+      row.appendChild(D(amt, t));
+      countUp(amt, w.amount, t, slow ? 1.1 : 0.5);
       box.appendChild(row);
+      t += 0.5;
     });
     const others = result.shown.filter(x => !result.winners.some(w => w.pid === x.pid));
     if (others.length) {
-      box.appendChild(h('div', { class: 'others' }, others.map(o =>
-        h('div', { class: 'orow' }, h('span', { class: 'who', text: o.name }), h('span', { class: 'mini' }, o.cards.map(c => cardEl(c))), h('span', { class: 'hn', text: o.hand ? o.hand.replace(/ \(.*\)/, '') : '' })))));
+      box.appendChild(D(h('div', { class: 'others sm' }, others.map(o =>
+        h('div', { class: 'orow' }, h('span', { class: 'who', text: o.name }), h('span', { class: 'mini' }, o.cards.map(c => cardEl(c))), h('span', { class: 'hn', text: o.hand ? o.hand.replace(/ \(.*\)/, '') : '' })))), t));
+      t += 0.4;
     }
-    void shownMap;
-    box.appendChild(h('div', { class: 'next', text: S.autoNext ? '잠시 후 다음 핸드가 시작돼요' : '' }));
+    box.appendChild(D(h('div', { class: 'next sm', text: S.autoNext ? '잠시 후 다음 핸드가 시작돼요' : '' }), t));
+    veil.classList.remove('hidden');
     box.classList.remove('hidden');
+  }
+  function countUp(el, target, delaySec, durSec) {
+    const start = performance.now() + delaySec * 1000;
+    const step = now => {
+      if (!el.isConnected) return;
+      const k = Math.max(0, Math.min(1, (now - start) / (durSec * 1000)));
+      const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = `+${fmt(Math.round(target * e))} 칩`;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   function renderDock(mine) {
@@ -594,6 +699,7 @@
     else if (hole.length === 2) hn = hole[0][0] === hole[1][0] ? '포켓 페어' : null;
     info.appendChild(h('div', { class: 'meta' },
       h('b', { text: mine.name }), ` · 칩 ${fmt(mine.stack)}`,
+      coinOf(mine.name) != null ? h('span', { class: 'coin-chip', text: `누적 ${coinOf(mine.name) > 0 ? '+' : ''}${fmt(coinOf(mine.name))}` }) : null,
       hn ? h('span', { class: 'hn', text: hn }) : null));
 
     const L = E.legal(S, me.pid);
@@ -664,6 +770,8 @@
     m.querySelector('[data-act=sitout]').disabled = !mine;
     m.querySelector('[data-act=rebuy]').disabled = !(mine && mine.stack === 0);
     m.querySelector('[data-act=leave]').disabled = !mine;
+    m.querySelector('[data-act=addbot]').disabled = !mine || S.players.length >= E.MAX_SEATS;
+    m.querySelector('[data-act=kickbot]').disabled = !S.players.some(p => p.bot);
   }
 
   // 타이머 바
@@ -687,6 +795,8 @@
     const mine = S && E.player(S, me.pid);
     if (act === 'sitout' && mine) sendAction({ type: 'sitout', val: !mine.sitOut });
     if (act === 'rebuy') sendAction({ type: 'rebuy' });
+    if (act === 'addbot') sendAction({ type: 'addbot' });
+    if (act === 'kickbot') sendAction({ type: 'kickbot' });
     if (act === 'leave' && mine) { if (confirm('자리에서 일어날까요? 칩은 이 방에 보관돼요.')) sendAction({ type: 'leave' }); }
     if (act === 'rename') {
       const n = (prompt('새 닉네임', me.name) || '').trim();
@@ -760,17 +870,26 @@
   }
   function renderRank(body) {
     if (!S) { body.appendChild(h('div', { class: 'empty-note', text: '게임 정보가 없어요' })); return; }
-    const rows = S.players.map(p => ({ name: p.name, stack: p.stack, rebuys: p.rebuys || 0, here: true, pid: p.pid }))
-      .concat(Object.keys(S.bank || {}).map(pid => ({ name: nameFromHistory(pid) || '떠난 플레이어', stack: S.bank[pid].stack, rebuys: S.bank[pid].rebuys || 0, here: false, pid })));
-    rows.forEach(r => { r.net = r.stack - S.settings.stack * (1 + r.rebuys); r.wins = history.filter(x => x.winners.some(w => w.pid === r.pid)).length; });
-    rows.sort((a, b) => b.net - a.net);
+    const rows = new Map();
+    Object.keys(S.bank || {}).forEach(pid => { const b = S.bank[pid]; rows.set(pid, { pid, name: b.name || nameFromHistory(pid) || '떠난 플레이어', net: b.net || 0, here: false, bot: b.bot }); });
+    S.players.forEach(p => {
+      const r = rows.get(p.pid) || { pid: p.pid, net: 0 };
+      r.name = p.name; r.here = true; r.bot = p.bot; r.stack = p.stack; r.rebuys = p.rebuys || 0;
+      r.net += p.stack - S.settings.stack * (1 + r.rebuys);
+      rows.set(p.pid, r);
+    });
+    const list = [...rows.values()];
+    list.forEach(r => { r.wins = history.filter(x => x.winners.some(w => w.pid === r.pid)).length; r.coins = r.bot ? null : coinOf(r.name); });
+    list.sort((a, b) => b.net - a.net);
+    body.appendChild(h('div', { class: 'stat-title', text: '이 방 순위' }));
     body.appendChild(h('table', { class: 'rank-table' },
-      h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' })),
-      rows.map((r, i) => h('tr', null,
-        h('td', { text: i + 1 }), h('td', { text: r.name + (r.pid === me.pid ? ' (나)' : '') + (r.here ? '' : ' · 떠남') + (r.rebuys ? ` · 리바이 ${r.rebuys}` : '') }),
-        h('td', { text: fmt(r.stack) }), h('td', { text: r.wins }),
-        h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) })))));
-    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 현재 칩 − 받은 칩(시작 ${fmt(S.settings.stack)} × (1 + 리바이 횟수)). 지금까지 ${history.length}핸드 진행.` }));
+      h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' }), h('th', { text: '누적 코인' })),
+      list.map((r, i) => h('tr', null,
+        h('td', { text: i + 1 }), h('td', { text: r.name + (r.pid === me.pid ? ' (나)' : '') + (r.here ? '' : ' · 떠남') }),
+        h('td', { text: r.here ? fmt(r.stack) : '-' }), h('td', { text: r.wins }),
+        h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) }),
+        h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) })))));
+    body.appendChild(h('div', { class: 'stat-note', text: `앉을 때마다 ${fmt(S.settings.stack)}칩으로 시작해요. 손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 손익 합계예요. 지금까지 ${history.length}핸드 진행.` }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }

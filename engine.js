@@ -199,15 +199,14 @@
     const free = freeSeats(s);
     if (!free.length) return { ok: false, err: '자리가 꽉 찼어요' };
     if (seat == null || !free.includes(seat)) seat = free[0];
-    const saved = s.bank[pid];
+    // 앉을 때마다 시작 칩으로 고정 (이전 손익은 bank에 누적 기록)
     s.players.push({
       pid, name: String(name || '플레이어').slice(0, 12), seat,
-      stack: saved ? saved.stack : s.settings.stack,
-      rebuys: saved ? saved.rebuys : 0,
+      stack: s.settings.stack,
+      rebuys: 0,
       bet: 0, total: 0, folded: false, allin: false, inHand: false, acted: false,
       sitOut: false, away: false
     });
-    delete s.bank[pid];
     return { ok: true };
   }
 
@@ -219,7 +218,8 @@
       if (s.turn === pid) applyAction(s, pid, { type: 'fold' });
       else { p.folded = true; checkHandEnd(s); }
     }
-    s.bank[pid] = { stack: p.stack, rebuys: p.rebuys };
+    const prevNet = (s.bank[pid] && s.bank[pid].net) || 0;
+    s.bank[pid] = { name: p.name, bot: !!p.bot, net: prevNet + p.stack - s.settings.stack * (1 + (p.rebuys || 0)) };
     // 이미 낸 칩은 팟에 남김
     if (p.inHand && s.phase !== 'waiting' && s.phase !== 'result') {
       s.deadPot = (s.deadPot || 0) + p.total;
