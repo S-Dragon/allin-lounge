@@ -47,8 +47,13 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .create-box { margin-top: 8px; }
 .recent { margin-top: 18px; }
 .recent h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
-.recent button { display: flex; justify-content: space-between; width: 100%; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.05); margin-bottom: 6px; font-size: 14px; }
-.recent button b { letter-spacing: 2px; }
+.recent-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.recent-head h3 { margin: 0; }
+.clear-all { font-size: 12px; color: var(--muted); padding: 4px 6px; }
+.recent-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.recent-go { flex: 1; display: flex; justify-content: space-between; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.05); font-size: 14px; }
+.recent-go b { letter-spacing: 2px; }
+.recent-del { width: 40px; border-radius: 10px; background: rgba(255,255,255,0.05); color: var(--muted); font-size: 14px; }
 .tiny { font-size: 12px; color: var(--muted); text-align: center; margin: 18px 0 0; line-height: 1.5; }
 
 /* ---------- 상단바 ---------- */

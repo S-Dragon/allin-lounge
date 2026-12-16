@@ -102,9 +102,20 @@
     const list = store.get('recent', []);
     const box = $('recent'); box.textContent = '';
     if (!list.length) return;
-    box.appendChild(h('h3', { text: '최근 방' }));
-    list.slice(0, 4).forEach(r => box.appendChild(h('button', { onclick: () => { if (!needNick()) return; enterRoom(r.code, false); } },
-      h('b', { text: r.code }), h('span', { text: new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }))));
+    box.appendChild(h('div', { class: 'recent-head' }, h('h3', { text: '최근 방' }),
+      h('button', { class: 'clear-all', text: '전체 지우기', onclick: () => {
+        if (!confirm('최근 방 목록을 모두 지울까요?')) return;
+        list.forEach(r => { try { localStorage.removeItem('allin.hist.' + r.code); } catch (e) {} });
+        store.set('recent', []); renderRecent(); toast('최근 방을 모두 지웠어요');
+      } })));
+    list.slice(0, 6).forEach(r => box.appendChild(h('div', { class: 'recent-row' },
+      h('button', { class: 'recent-go', onclick: () => { if (!needNick()) return; enterRoom(r.code, false); } },
+        h('b', { text: r.code }), h('span', { text: new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })),
+      h('button', { class: 'recent-del', title: '지우기', 'aria-label': r.code + ' 지우기', text: '✕', onclick: () => {
+        store.set('recent', store.get('recent', []).filter(x => x.code !== r.code));
+        try { localStorage.removeItem('allin.hist.' + r.code); } catch (e) {}
+        renderRecent();
+      } }))));
   }
   function addRecent() {
     const list = store.get('recent', []).filter(r => r.code !== code);
