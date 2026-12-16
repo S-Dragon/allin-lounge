@@ -5,10 +5,12 @@
   const fmt = E.fmt;
 
   /* ---------- 설정 ---------- */
+  // 443 포트를 쓰는 서버를 먼저 시도 (회사·학교 와이파이에서도 잘 뚫림)
   const BROKERS = [
+    'wss://mqtt.eclipseprojects.io:443/mqtt',
+    'wss://public:public@public.cloud.shiftr.io:443',
     'wss://broker.emqx.io:8084/mqtt',
-    'wss://broker.hivemq.com:8884/mqtt',
-    'wss://test.mosquitto.org:8081/mqtt'
+    'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
   const ONLINE_MS = 13000;
@@ -130,8 +132,11 @@
   let joinTimer = null, triedBrokers = 0;
   function connect(settings) {
     if (client) { try { client.end(true); } catch (e) {} }
-    const url = BROKERS[brokerIdx];
+    let url = BROKERS[brokerIdx];
+    const auth = url.match(/^wss:\/\/([^:@]+):([^@]+)@/);
+    if (auth) url = url.replace(auth[1] + ':' + auth[2] + '@', '');
     client = mqtt.connect(url, {
+      username: auth ? auth[1] : undefined, password: auth ? auth[2] : undefined,
       clientId: 'al_' + me.pid + '_' + Math.random().toString(16).slice(2, 6),
       keepalive: 30, reconnectPeriod: 2000, connectTimeout: 8000, clean: true
     });
