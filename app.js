@@ -173,7 +173,9 @@
     triedBrokers++;
     if (triedBrokers >= BROKERS.length) {
       triedBrokers = 0;
-      $('centerMsg').textContent = settings ? '연결할 수 없어요. 네트워크를 확인해주세요.' : '방을 찾을 수 없어요. 코드를 확인해주세요.';
+      const cm = $('centerMsg'); cm.textContent = '';
+      cm.appendChild(h('div', { text: settings ? '연결할 수 없어요. 네트워크를 확인해주세요.' : '방을 찾을 수 없어요. 코드를 확인해주세요.' }));
+      cm.appendChild(h('button', { class: 'btn primary', text: '다시 시도', onclick: () => { cm.textContent = '연결 중…'; brokerIdx = 0; connect(settings); } }));
       if (!settings) toast('방을 찾을 수 없어요', 3000);
       return;
     }
