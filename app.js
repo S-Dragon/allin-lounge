@@ -14,7 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
-  const APP_V = 37; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
+  const APP_V = 38; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -195,7 +195,6 @@
         updateNet();
         const coinTopics = Object.keys(coinSubs).map(coinTopic);
         if (coinTopics.length) c.subscribe(coinTopics, { qos: 1 });
-        c.subscribe([SEASON_TOPIC].concat(OLD_DATA), { qos: 1 });
         if (seasonView) c.subscribe(NS + seasonPrefix(seasonView.id) + '#', { qos: 1 });
         c.subscribe([T('s'), T('a'), T('p'), T('h'), T('c')], { qos: 1 }, () => {
           if (gen !== connGen) return;
@@ -245,25 +244,7 @@
     publish('p', { pid: me.pid, name: me.name, t: now });
   }
 
-  // 2026-12-17 Cha 요청: 예전 닉네임 기록(초기화 이전 저장 위치)을 서버에서 지운다.
-  // 보관(retained)된 예전 기록을 받으면 빈 내용으로 덮어써서 삭제한다.
-  const OLD_DATA = ['_coins/#', '_coins2/#', '_probe/#', '_s1/#', '_s2/#', '_s3/#', '_s4/#', '_s5/#'].map(x => NS + x);
-  const OLD_RE = /^(_coins|_coins2|_probe|_s\d+)\/[^#+]+$/;
-  function wipe(topic) { clients.forEach(c => { if (c.connected) { try { c.publish(topic, '', { qos: 1, retain: true }); } catch (e) {} } }); }
-  function purgeOld(topic, buf) {
-    const rest = topic.slice(NS.length);
-    if (!buf || !buf.length) return rest === '_season' || OLD_RE.test(rest);
-    if (OLD_RE.test(rest)) { wipe(topic); return true; }
-    if (rest === '_season') {
-      // 예전 시즌별 저장 위치도 찾아서 지운 뒤, 시즌 설정 자체를 지운다
-      try { const m = JSON.parse(buf.toString()); (m.list || []).slice(0, 60).forEach(x => { if (Number.isInteger(x.id) && x.id > 5 && x.id < 1000) clients.forEach(c => { if (c.connected) c.subscribe(NS + '_s' + x.id + '/#', { qos: 1 }); }); }); } catch (e) {}
-      setTimeout(() => wipe(topic), 6000);
-      return true;
-    }
-    return false;
-  }
   function onMessage(topic, buf) {
-    if (topic.startsWith(NS + '_') && purgeOld(topic, buf)) return;
     let m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
     const sfx = topic.slice(topic.lastIndexOf('/') + 1);
     if (topic === SEASON_TOPIC) return; // 시즌제 폐지: 예전 시즌 설정은 무시
@@ -1098,13 +1079,20 @@
   // 자리 말풍선: 채팅과 조롱 멘트를 그 사람 자리 옆에 띄운다 (자리가 없으면 테이블 위쪽)
   function seatBubble(pid, kids, ms, cls) {
     const fx = $('fx');
-    const pos = seatXY[pid] && S && E.player(S, pid) ? seatXY[pid] : { x: 50, y: 4 };
+    const seated = !!(seatXY[pid] && S && E.player(S, pid));
+    const pos = seated ? seatXY[pid] : { x: 50, y: 4 };
     [...fx.querySelectorAll('.sbub')].forEach(x => { if (x.dataset.pid === String(pid)) x.remove(); });
     const below = pos.y < 38;
     const al = pos.x < 30 ? 'l' : pos.x > 70 ? 'r' : 'c';
-    const el = h('div', { class: `sbub ${below ? 'below' : 'above'} al-${al} ${cls || ''}`, style: `left:${pos.x}%;top:${pos.y}%` }, h('div', { class: 'sbub-in' }, kids));
+    // 자리에 앉은 사람의 말풍선은 닉네임 옆에: 왼쪽 자리는 오른쪽으로, 오른쪽 자리는 왼쪽으로 (카드를 가리지 않게)
+    const place = seated ? (pos.x > 50 ? 'side-l' : 'side-r') : `${below ? 'below' : 'above'} al-${al}`;
+    const el = h('div', { class: `sbub ${place} ${cls || ''}`, style: `left:${pos.x}%;top:${pos.y}%` }, h('div', { class: 'sbub-in' }, kids));
     el.dataset.pid = String(pid);
     fx.appendChild(el);
+    // 화면 밖으로 나가지 않게 살짝 당긴다
+    const r = el.getBoundingClientRect();
+    if (r.right > innerWidth - 4) el.style.marginLeft = (innerWidth - 4 - r.right) + 'px';
+    else if (r.left < 4) el.style.marginLeft = (4 - r.left) + 'px';
     setTimeout(() => el.remove(), ms || 4000);
   }
   // 패를 공개하면 승자 자리에 캐릭터 + 조롱 멘트 말풍선

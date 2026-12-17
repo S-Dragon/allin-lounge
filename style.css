@@ -493,3 +493,24 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .settle-btn { margin-left: 6px; font-size: 11px; font-weight: 800; color: #2a1a00; background: linear-gradient(#ffe08a, #f3c969); border: 0; padding: 3px 9px; border-radius: 9px; animation: settlePulse 1.4s ease-in-out infinite; }
 @keyframes settlePulse { 50% { box-shadow: 0 0 0 4px rgba(243, 201, 105, .35); } }
 .sbub.bankmsg .sbub-in { font-weight: 800; }
+
+/* 말풍선을 닉네임 옆으로 (v38) */
+.sbub.side-r { transform: translate(46px, -50%); max-width: min(168px, calc(50vw - 54px)); }
+.sbub.side-l { transform: translate(calc(-100% - 46px), -50%); max-width: min(168px, calc(50vw - 54px)); }
+.sbub.side-r .sbub-in::after, .sbub.side-l .sbub-in::after { left: auto; margin-left: 0; top: 50%; margin-top: -7px; }
+.sbub.side-r .sbub-in::after { right: 100%; border-left: 0; border-right-color: #fff; }
+.sbub.side-l .sbub-in::after { left: 100%; border-right: 0; border-left-color: #fff; }
+.sbub.taunt.side-r .sbub-in::after { border-right-color: var(--gold); }
+.sbub.taunt.side-l .sbub-in::after { border-left-color: var(--gold); }
+
+/* 자리의 핸드 카드 더 크게 (v38) */
+.seat .cards { --card-w: 38px; margin-bottom: -13px; }
+.seat .cards .card + .card { margin-left: -11px; }
+.seat .cards.n5 .card + .card { margin-left: -24px; }
+.seat .cards.n6, .seat .cards.n7 { --card-w: 29px; }
+.seat .cards.n6 .card + .card, .seat .cards.n7 .card + .card { margin-left: -17px; }
+.seat .cards.stud { --card-w: 27px; }
+.seat .cards.stud .card + .card { margin-left: -6px; }
+@media (min-height: 760px) { .seat .cards { --card-w: 42px; } .seat .cards.n5 .card + .card { margin-left: -27px; } .seat .cards.n6, .seat .cards.n7 { --card-w: 31px; } .seat .cards.stud { --card-w: 29px; } }
+@media (max-height: 720px) { .seat .cards { --card-w: 33px; } .seat .cards.n5 .card + .card { margin-left: -21px; } .seat .cards.n6, .seat .cards.n7 { --card-w: 26px; } .seat .cards.stud { --card-w: 24px; } }
+@media (max-width: 360px) { .seat .cards.stud { --card-w: 22px; } .seat .cards.n5 .card + .card { margin-left: -22px; } }
