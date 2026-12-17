@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>올인 라운지 · 코인 기록</title>
+<style>
+  body { margin: 0; padding: 16px; background: #0f1a17; color: #e8f1ec; font: 15px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #9fb5ab; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px 6px; border-bottom: 1px solid #24352f; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: #9fb5ab; font-weight: 600; font-size: 12px; }
+  .neg { color: #ff8a80; } .pos { color: #7be0a4; }
+  a { color: #f3c969; }
+</style>
+</head>
+<body>
+<h1>코인 기록 (전체 닉네임)</h1>
+<p id="status">중계 서버에 연결 중…</p>
+<table>
+  <thead><tr><th>닉네임</th><th>누적 코인</th><th>판수</th><th>승</th><th>마지막 변경</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p style="margin-top:14px"><a href="./">게임으로 돌아가기</a></p>
+<script src="vendor/mqtt.min.js?v=22"></script>
+<script>
+(function () {
+  var BROKERS = [
+    ['wss://mqtt.eclipseprojects.io:443/mqtt'],
+    ['wss://public.cloud.shiftr.io:443', 'public', 'public'],
+    ['wss://broker.emqx.io:8084/mqtt'],
+    ['wss://broker.hivemq.com:8884/mqtt']
+  ];
+  var dev = new URLSearchParams(location.search).get('dev');
+  if (dev && /^ws:\/\/(localhost|127\.0\.0\.1):\d+$/.test(dev)) BROKERS = [[dev + '/mqtt']];
+  var TOPIC = 'allin-lounge/v1/_coins2/';
+  var recs = {}, up = 0;
+  function fmt(t) {
+    if (!t) return '-';
+    var d = new Date(t), p = function (n) { return String(n).padStart(2, '0'); };
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function draw() {
+    var list = Object.keys(recs).map(function (k) { return recs[k]; }).sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
+    var tb = document.getElementById('rows');
+    tb.textContent = '';
+    list.forEach(function (r) {
+      var tr = document.createElement('tr');
+      [String(r.name || '?').slice(0, 12), Number(r.coins).toLocaleString('ko-KR'), r.hands || 0, r.wins || 0, fmt(r.updated)].forEach(function (v, i) {
+        var td = document.createElement('td');
+        td.textContent = v;
+        if (i === 1) td.className = r.coins < 0 ? 'neg' : 'pos';
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    document.getElementById('status').textContent = '연결된 서버 ' + up + '곳 · 기록 ' + list.length + '개' + (list.length ? '' : ' (아직 저장된 기록이 없습니다)');
+  }
+  BROKERS.forEach(function (b) {
+    var c;
+    try { c = mqtt.connect(b[0], { username: b[1], password: b[2], clientId: 'alc_' + Math.random().toString(16).slice(2, 10), keepalive: 30, reconnectPeriod: 4000, connectTimeout: 10000, clean: true }); } catch (e) { return; }
+    c.on('connect', function () { up++; draw(); c.subscribe(TOPIC + '#', { qos: 1 }); });
+    c.on('close', function () { if (up > 0 && c._wasUp) { up--; c._wasUp = false; draw(); } });
+    c.on('connect', function () { c._wasUp = true; });
+    c.on('error', function () {});
+    c.on('message', function (topic, buf) {
+      var m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
+      if (!m || typeof m.coins !== 'number') return;
+      var key = topic.slice(TOPIC.length), cur = recs[key];
+      if (cur && (cur.updated || 0) > (m.updated || 0)) return;
+      recs[key] = m; draw();
+    });
+  });
+})();
+</script>
+</body>
+</html>
