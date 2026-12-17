@@ -487,3 +487,9 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .season-sel { flex: 1; padding: 10px; border-radius: 10px; background: rgba(0,0,0,0.3); color: var(--text); border: 1px solid rgba(255,255,255,0.18); font-size: 15px; }
 .season-link { display: block; text-align: center; margin-top: 12px; padding: 11px; border-radius: 12px; background: rgba(255,255,255,0.07); color: var(--gold); font-weight: 700; font-size: 13px; text-decoration: none; }
 .tabs .tab { white-space: nowrap; }
+
+/* 뱅크·정산 (v36) */
+.seat .pstat .sb { color: #f3c969; }
+.settle-btn { margin-left: 6px; font-size: 11px; font-weight: 800; color: #2a1a00; background: linear-gradient(#ffe08a, #f3c969); border: 0; padding: 3px 9px; border-radius: 9px; animation: settlePulse 1.4s ease-in-out infinite; }
+@keyframes settlePulse { 50% { box-shadow: 0 0 0 4px rgba(243, 201, 105, .35); } }
+.sbub.bankmsg .sbub-in { font-weight: 800; }

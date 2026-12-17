@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>올인 라운지 · 시즌 기록</title>
+<title>올인 라운지 · 전체 기록</title>
 <style>
   body { margin: 0; padding: 16px; background: #0f1a17; color: #e8f1ec; font: 15px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
   h1 { font-size: 18px; margin: 0 0 4px; }
@@ -26,21 +26,18 @@
 </style>
 </head>
 <body>
-<h1>시즌 기록</h1>
+<h1>전체 닉네임 기록</h1>
+<p>뱅크+칩 = 뱅크와 테이블에 들고 있는 칩의 합, 정산 = 정산 받은 횟수, 올인 = 뱅크와 칩을 모두 잃어 충전받은 횟수입니다. 순위는 정산과 올인을 반영한 성적 순입니다.</p>
+<p>시즌 구분 없이 기록이 계속 쌓입니다.</p>
 <p id="status">중계 서버에 연결 중…</p>
-<div class="bar"><select id="season" aria-label="시즌 선택"></select></div>
-<p id="period"></p>
+<div class="bar" hidden><select id="season"></select></div>
+<p id="period" hidden></p>
 <div class="scroll"><table>
-  <thead><tr><th>#</th><th>닉네임</th><th>누적 코인</th><th>판수</th><th>승</th><th>승률</th><th>마지막 변경</th></tr></thead>
+  <thead><tr><th>#</th><th>닉네임</th><th>뱅크+칩</th><th>정산</th><th>올인</th><th>승률</th><th>판수</th><th>마지막 변경</th></tr></thead>
   <tbody id="rows"></tbody>
 </table></div>
-<div class="box">
-  <h2>새 시즌 시작</h2>
-  <p>지금 시즌을 마감하고 새 시즌을 엽니다. 지난 시즌 기록은 그대로 보관되어 위에서 골라 볼 수 있고, 새 시즌에서는 모든 닉네임이 2,000코인부터 다시 시작합니다. 되돌릴 수 없으니 신중히 눌러 주세요.</p>
-  <div class="bar"><button id="newSeason" class="go" disabled>새 시즌 시작</button></div>
-</div>
 <p style="margin-top:14px"><a href="./">게임으로 돌아가기</a></p>
-<script src="vendor/mqtt.min.js?v=35"></script>
+<script src="vendor/mqtt.min.js?v=36"></script>
 <script>
 (function () {
   var BROKERS = [
@@ -70,20 +67,20 @@
     var info = season.list.filter(function (x) { return x.id === view; })[0] || {};
     $('period').textContent = '기간: ' + (info.start ? fmtT(info.start) : '처음') + ' ~ ' + (info.end ? fmtT(info.end) : '진행 중');
   }
+  function score(r) { return r.coins + 10000 * ((r.settles || 0) - (r.busts || 0)); }
   function draw() {
-    var list = Object.keys(recs).map(function (k) { return recs[k]; }).sort(function (a, b) { return b.coins - a.coins; });
+    var list = Object.keys(recs).map(function (k) { return recs[k]; }).sort(function (a, b) { return score(b) - score(a); });
     var tb = $('rows'); tb.textContent = '';
     list.forEach(function (r, i) {
       var tr = document.createElement('tr');
-      [i + 1, String(r.name || '?').slice(0, 12), Number(r.coins).toLocaleString('ko-KR'), r.hands || 0, r.wins || 0, r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) + '%' : '-', fmtT(r.updated)].forEach(function (v, j) {
+      [i + 1, String(r.name || '?').slice(0, 12), Number(r.coins + 8000).toLocaleString('ko-KR'), r.settles || 0, r.busts || 0, r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) + '%' : '-', r.hands || 0, fmtT(r.updated)].forEach(function (v, j) {
         var td = document.createElement('td'); td.textContent = v;
-        if (j === 2) td.className = r.coins < 0 ? 'neg' : 'pos';
+        if (j === 2) td.className = 'pos';
         tr.appendChild(td);
       });
       tb.appendChild(tr);
     });
-    $('status').textContent = '연결된 서버 ' + up + '곳 · 기록 ' + list.length + '개' + (list.length ? '' : ' (이 시즌에 저장된 기록이 아직 없습니다)');
-    $('newSeason').disabled = up === 0;
+    $('status').textContent = '연결된 서버 ' + up + '곳 · 기록 ' + list.length + '개' + (list.length ? '' : ' (저장된 기록이 아직 없습니다)');
   }
   function setView(id) {
     clients.forEach(function (c) { if (c.connected) { c.unsubscribe(NS + prefix(view) + '#'); c.subscribe(NS + prefix(id) + '#', { qos: 1 }); } });
@@ -98,22 +95,6 @@
     season = { cur: m.cur, list: list, updated: m.updated };
     if (!picked && view !== season.cur) setView(season.cur); else drawSeasons();
   }
-  $('newSeason').addEventListener('click', function () {
-    var nextId = season.list.reduce(function (a, x) { return Math.max(a, x.id); }, 0) + 1;
-    var curName = (season.list.filter(function (x) { return x.id === season.cur; })[0] || {}).name || '프리시즌';
-    var name = (prompt('새 시즌 이름을 입력하세요', '시즌 ' + nextId) || '').trim().slice(0, 20);
-    if (!name) return;
-    if (!confirm('"' + curName + '"을(를) 마감하고 "' + name + '"을(를) 시작할까요?\n\n지난 기록은 보관되고, 모든 닉네임이 2,000코인부터 다시 시작합니다. 되돌릴 수 없습니다.')) return;
-    var now = Date.now();
-    var list = season.list.map(function (x) { return x.id === season.cur ? { id: x.id, name: x.name, start: x.start || 0, end: now } : x; });
-    list.push({ id: nextId, name: name, start: now, end: 0 });
-    var cfg = { cur: nextId, list: list, updated: now };
-    var body = JSON.stringify(cfg), sent = 0;
-    clients.forEach(function (c) { if (c.connected) { c.publish(SEASON_TOPIC, body, { qos: 1, retain: true }); sent++; } });
-    if (!sent) { alert('중계 서버에 연결되지 않아 시작하지 못했습니다.'); return; }
-    picked = false; onSeason(cfg);
-    alert('"' + name + '"을(를) 시작했습니다. (서버 ' + sent + '곳에 저장)');
-  });
   BROKERS.forEach(function (b) {
     var c;
     try { c = mqtt.connect(b[0], { username: b[1], password: b[2], clientId: 'alc_' + Math.random().toString(16).slice(2, 10), keepalive: 30, reconnectPeriod: 4000, connectTimeout: 10000, clean: true }); } catch (e) { return; }

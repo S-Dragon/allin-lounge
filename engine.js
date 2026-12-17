@@ -189,7 +189,7 @@
   function newState(code, settings) {
     return {
       v: 1, ver: 1, code,
-      settings: Object.assign({ sb: 10, bb: 20, stack: 1000, turnSecs: 30, game: 'holdem' }, settings || {}),
+      settings: Object.assign({ sb: 10, bb: 20, stack: 2000, turnSecs: 30, game: 'holdem' }, settings || {}),
       players: [], bank: {},
       phase: 'waiting', handNo: 0, dealerSeat: -1,
       game: 'holdem', board: [], deck: '', muck: '', holes: {}, shown: {}, ups: {},
@@ -230,8 +230,9 @@
     const free = freeSeats(s);
     if (!free.length) return { ok: false, err: '자리가 꽉 찼어요' };
     if (seat == null || !free.includes(seat)) seat = free[0];
-    // 들고 올 칩: 누적 코인이 시작 칩보다 많으면 그 금액(최대 2,000), 아니면 시작 칩
-    const buyin = Math.max(s.settings.stack, Math.min(MAX_BUYIN, Math.floor(Number(stack) || 0)));
+    // 들고 올 칩: 방의 시작 칩. 가진 칩(뱅크)이 그보다 적으면 가진 만큼만 들고 온다.
+    const have = Math.floor(Number(stack) || 0);
+    const buyin = have > 0 ? Math.min(s.settings.stack, have) : s.settings.stack;
     s.players.push({
       pid, name: String(name || '플레이어').slice(0, 12), seat,
       stack: buyin, buyin,

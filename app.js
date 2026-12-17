@@ -14,7 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
-  const APP_V = 35; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
+  const APP_V = 36; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -353,7 +353,6 @@
       keys.forEach(k => { delete coins[k]; delete coinSubs[k]; });
       watchCoin(me.name);
       if (S) S.players.forEach(p => { if (!p.bot) watchCoin(p.name); });
-      if (S) toast(`지금 시즌: ${seasonName(season.cur)}`, 3000);
       seasonPick = null; // 시즌 기록 탭도 새 시즌을 기본으로
     }
     if (S) render(S);
@@ -372,8 +371,13 @@
     seasonView = id == null ? null : { id, recs: {} };
   }
 
-  /* ---------- 닉네임별 누적 코인 (중계 서버에 보관) ---------- */
-  const NEW_COINS = 2000; // 처음 만든 닉네임의 기본 누적 코인
+  /* ---------- 닉네임별 뱅크 (중계 서버에 보관) ---------- */
+  // 저장값 coins 는 예전 기준(새 닉네임 2,000)을 그대로 쓰고, 화면과 규칙에서는 BANK_OFF 를 더한 값을 쓴다.
+  // 합계(뱅크 + 테이블 칩) = coins + BANK_OFF, 새 닉네임의 합계는 10,000.
+  const NEW_COINS = 2000;
+  const BANK_OFF = 8000;
+  const BANK_UNIT = 10000;   // 정산 때 빠지는 칩, 올인(파산) 때 충전되는 칩
+  const SETTLE_OVER = 12000; // 뱅크 + 테이블 칩이 이 값을 넘으면 정산 가능
   const coins = {};      // key -> {name, coins, hands, wins}
   const coinSubs = {};   // key -> 구독 시각
   function coinKey(name) {
@@ -388,8 +392,13 @@
     setTimeout(() => { if (S && !coins[key]) renderDock(E.player(S, me.pid)); }, 4200);
     clients.forEach(c => { if (c.connected) c.subscribe(coinTopic(key), { qos: 1 }); });
   }
-  function coinOf(name) { const r = coins[coinKey(name)]; return r ? r.coins : (coinSubs[coinKey(name)] && Date.now() - coinSubs[coinKey(name)] > 4000 ? NEW_COINS : null); }
-  // 지갑 방식: 앉을 때 들고 온 칩만큼 누적에서 빠지고, 일어나면 남은 칩이 돌아온다.
+  // 닉네임의 합계 (뱅크 + 테이블에 들고 있는 칩)
+  function coinOf(name) { const r = coins[coinKey(name)]; return r ? r.coins + BANK_OFF : (coinSubs[coinKey(name)] && Date.now() - coinSubs[coinKey(name)] > 4000 ? NEW_COINS + BANK_OFF : null); }
+  function recOf(name) { return coins[coinKey(name)] || null; }
+  function settlesOf(name) { const r = recOf(name); return r ? r.settles || 0 : 0; }
+  function bustsOf(name) { const r = recOf(name); return r ? r.busts || 0 : 0; }
+  function canSettle(p) { const c = p && !p.bot ? coinOf(p.name) : null; return c != null && c > SETTLE_OVER; }
+  // 뱅크 = 합계 - 테이블 칩: 앉을 때 들고 온 칩만큼 뱅크에서 빠지고, 일어나면 남은 칩이 돌아온다.
   // (저장값은 핸드 손익 합계라서, 탭을 그냥 닫아도 테이블 위 칩을 잃지 않음)
   function walletOf(p) {
     const c = coinOf(p.name);
@@ -408,25 +417,53 @@
     const cur = coins[key];
     if (cur && (cur.updated || 0) > (m.updated || 0)) return;
     coins[key] = m;
-    // 자리에 보이는 누적·승률도 갱신 (효과는 다시 재생하지 않음)
+    // 정산·올인 충전이 일어나면 그 사람 자리에 말풍선
+    if (cur && S) {
+      const sp = S.players.find(x => !x.bot && coinKey(x.name) === key);
+      if (sp) {
+        if ((m.busts || 0) > (cur.busts || 0)) { seatBubble(sp.pid, [h('span', { text: `올인! 뱅크 +${fmt(BANK_UNIT)} 충전 💸` })], 4500, 'bankmsg'); if (sp.pid === me.pid) toast(`뱅크와 칩을 모두 잃어 뱅크에 ${fmt(BANK_UNIT)}칩이 충전됐어요 (올인 ${m.busts}회)`, 3800); }
+        if ((m.settles || 0) > (cur.settles || 0)) { seatBubble(sp.pid, [h('span', { text: `정산 완료! 🏆 ${m.settles}회` })], 4500, 'bankmsg'); if (sp.pid === me.pid) toast(`정산 완료! ${fmt(BANK_UNIT)}칩을 정산했어요 (정산 ${m.settles}회)`, 3800); }
+      }
+    }
+    // 자리에 보이는 뱅크·승률도 갱신 (효과는 다시 재생하지 않음)
     if (S && !seatRefresh) seatRefresh = setTimeout(() => { seatRefresh = null; if (S) render(S); }, 300);
     if (!$('histModal').classList.contains('hidden') && histTab === 'rank') renderHistory();
     if (S) renderDock(E.player(S, me.pid));
   }
   function recordCoins(result) {
-    // 리더만 호출: 이 핸드 손익을 닉네임별 누적 코인에 더한다
+    // 리더만 호출: 이 핸드 손익을 닉네임별 기록에 더한다
     const humans = (result.players || []).filter(p => !String(p.pid).startsWith('bot_'));
     humans.forEach(p => watchCoin(p.name));
     const apply = () => humans.forEach(p => {
       const key = coinKey(p.name);
       const prev = coins[key] || { name: p.name, coins: NEW_COINS, hands: 0, wins: 0 };
       const won = result.winners.some(w => w.pid === p.pid);
-      const rec = { name: p.name, coins: prev.coins + p.net, hands: (prev.hands || 0) + 1, wins: (prev.wins || 0) + (won ? 1 : 0), updated: Date.now() };
-      coins[key] = rec;
+      const rec = { name: p.name, coins: prev.coins + p.net, hands: (prev.hands || 0) + 1, wins: (prev.wins || 0) + (won ? 1 : 0),
+        settles: prev.settles || 0, busts: prev.busts || 0, updated: Math.max(Date.now(), (prev.updated || 0) + 1) };
+      // 올인: 뱅크와 테이블 칩이 모두 바닥나면 뱅크에 10,000칩 충전
+      if (rec.coins + BANK_OFF <= 0) { rec.coins += BANK_UNIT; rec.busts++; }
+      onCoin(key, rec);
       publishRaw(coinTopic(key), rec, true);
     });
     const allKnown = humans.every(p => coins[coinKey(p.name)] || Date.now() - coinSubs[coinKey(p.name)] > 4000);
     if (allKnown) apply(); else setTimeout(apply, 4000);
+  }
+  // 리더만 호출: 정산. 합계가 12,000을 넘으면 10,000칩을 빼고 정산 횟수를 올린다.
+  // 뱅크에서 먼저 빼고, 모자라면 테이블 칩에서 뺀다. 반환값은 테이블 칩에서 뺄 양(실패하면 문자열).
+  function settleCheck(pl) {
+    const prev = recOf(pl.name);
+    const total = coinOf(pl.name);
+    if (total == null) return '뱅크 기록을 아직 불러오지 못했어요';
+    if (total <= SETTLE_OVER) return `뱅크와 칩의 합이 ${fmt(SETTLE_OVER)}을 넘어야 정산할 수 있어요`;
+    const bank = total - pl.stack;
+    return { prev: prev || { name: pl.name, coins: NEW_COINS, hands: 0, wins: 0 }, fromStack: Math.max(0, BANK_UNIT - Math.max(0, bank)) };
+  }
+  function settleApply(pl, chk) {
+    const prev = chk.prev, key = coinKey(pl.name);
+    const rec = { name: pl.name, coins: prev.coins - BANK_UNIT, hands: prev.hands || 0, wins: prev.wins || 0,
+      settles: (prev.settles || 0) + 1, busts: prev.busts || 0, updated: Math.max(Date.now(), (prev.updated || 0) + 1) };
+    onCoin(key, rec);
+    publishRaw(coinTopic(key), rec, true);
   }
   function publishRaw(topic, obj, retain) {
     const body = JSON.stringify(obj);
@@ -527,7 +564,22 @@
           if (!pl) return false;
           if (pl.stack > 0) { err = '칩이 다 떨어졌을 때만 리바이할 수 있어요'; return false; }
           if (pl.inHand && s.phase !== 'result' && s.phase !== 'waiting') { err = '핸드가 끝난 뒤에 받을 수 있어요'; return false; }
-          pl.stack = s.settings.stack; pl.rebuys = (pl.rebuys || 0) + 1; break;
+          {
+            // 뱅크에서 시작 칩만큼 다시 꺼내 온다 (뱅크가 모자라면 있는 만큼)
+            const bank = pl.bot ? null : coinOf(pl.name);
+            const amt = bank != null && bank > 0 ? Math.min(s.settings.stack, bank) : s.settings.stack;
+            pl.stack = amt; pl.buyin = (pl.buyin || s.settings.stack) + amt;
+          }
+          break;
+        case 'settle': {
+          if (!pl || pl.bot) return false;
+          if (pl.inHand && s.phase !== 'result' && s.phase !== 'waiting') { err = '핸드가 끝난 뒤에 정산할 수 있어요'; return false; }
+          const chk = settleCheck(pl);
+          if (typeof chk === 'string') { err = chk; return false; }
+          if (chk.fromStack > 0) { pl.stack -= chk.fromStack; pl.buyin = (pl.buyin || s.settings.stack) - chk.fromStack; }
+          settleApply(pl, chk);
+          break;
+        }
         case 'sitout': if (!pl) return false; pl.sitOut = !!a.val; break;
         case 'addbot': {
           if (!pl) { err = '자리에 앉은 사람만 봇을 부를 수 있어요'; return false; }
@@ -596,6 +648,12 @@
     void p;
   }
 
+  function askSettle() {
+    const mine = S && E.player(S, me.pid);
+    if (!mine || !canSettle(mine)) return;
+    if (!confirm(`정산할까요?\n\n뱅크와 칩의 합 ${fmt(coinOf(mine.name))}에서 ${fmt(BANK_UNIT)}칩을 빼고 정산 횟수가 1 올라가요. 뱅크가 모자라면 테이블 칩에서 빠져요.`)) return;
+    sendAction({ type: 'settle' });
+  }
   function sendAction(a) {
     if (!S) return;
     a.pid = me.pid; a.id = uid();
@@ -834,14 +892,15 @@
     tick();
   }
 
-  // 자리의 닉네임 아래: 누적 금액 · 승률
+  // 자리의 닉네임 아래: 뱅크 · 승률 · 정산/올인 횟수 (현재 판의 칩은 이름표에 따로 표시)
   function statLine(p) {
     if (p.bot) return null;
     const w = walletOf(p), wr = winRateOf(p.name);
     if (w == null) return null;
     return h('div', { class: 'pstat' },
-      h('span', { class: w > 0 ? 'plus' : w < 0 ? 'minus' : '', text: '누적 ' + (w > 0 ? '+' : '') + fmt(w) }),
-      h('span', { class: 'wr', text: wr == null ? '승률 -' : `승률 ${wr}%` }));
+      h('span', { class: w < 0 ? 'minus' : 'plus', text: '뱅크 ' + fmt(w) }),
+      h('span', { class: 'wr', text: wr == null ? '승률 -' : `승률 ${wr}%` }),
+      h('span', { class: 'sb', text: `정산 ${settlesOf(p.name)} · 올인 ${bustsOf(p.name)}` }));
   }
 
   /* ---------- 칩·올인 효과 ---------- */
@@ -1172,7 +1231,8 @@
     else if (all.length >= 2) { const c = E.partScore(all)[0]; hn = c ? CATS[c] : null; }
     info.appendChild(h('div', { class: 'meta' },
       h('b', { text: mine.name }), ` · 칩 ${fmt(mine.stack)}`,
-      walletOf(mine) != null ? h('span', { class: 'coin-chip', text: `누적 ${walletOf(mine) > 0 ? '+' : ''}${fmt(walletOf(mine))}` }) : null,
+      walletOf(mine) != null ? h('span', { class: 'coin-chip', text: `뱅크 ${fmt(walletOf(mine))}` }) : null,
+      canSettle(mine) ? h('button', { class: 'settle-btn', text: '🏆 정산 받기', onclick: askSettle }) : null,
       hn ? h('span', { class: 'hn', text: hn }) : null));
     if (hole.length && game !== 'draw') info.appendChild(h('button', { class: 'odds-btn' + (oddsOpen ? ' on' : ''), text: '📊 확률',
       onclick: () => { oddsOpen = !oddsOpen; store.set('odds', oddsOpen); renderDock(mine); } }));
@@ -1203,7 +1263,7 @@
       let msg;
       const tp = S.turn && E.player(S, S.turn);
       if (mine.stack === 0 && !mine.inHand) {
-        acts.appendChild(h('button', { class: 'act raise', style: 'grid-column:1/-1', onclick: () => sendAction({ type: 'rebuy' }) }, `리바이 (+${fmt(S.settings.stack)} 칩)`));
+        acts.appendChild(h('button', { class: 'act raise', style: 'grid-column:1/-1', onclick: () => sendAction({ type: 'rebuy' }) }, `뱅크에서 칩 꺼내기 (+${fmt(walletOf(mine) > 0 ? Math.min(S.settings.stack, walletOf(mine)) : S.settings.stack)} 칩)`));
         return;
       }
       if (mine.sitOut) {
@@ -1511,39 +1571,37 @@
     const list = [...rows.values()];
     list.forEach(r => { r.wins = history.filter(x => x.winners.some(w => w.pid === r.pid)).length; const sp = r.here && E.player(S, r.pid); r.coins = r.bot ? null : (sp ? walletOf(sp) : coinOf(r.name)); });
     list.sort((a, b) => b.net - a.net);
-    body.appendChild(h('div', { class: 'stat-title', text: `이 방 순위 · ${seasonName(season.cur)}` }));
+    body.appendChild(h('div', { class: 'stat-title', text: '이 방 순위' }));
     body.appendChild(h('table', { class: 'rank-table' },
-      h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' }), h('th', { text: '누적' }), h('th', { text: '승률' })),
+      h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' }), h('th', { text: '뱅크' }), h('th', { text: '승률' }), h('th', { text: '정산' }), h('th', { text: '올인' })),
       list.map((r, i) => h('tr', null,
         h('td', { text: i + 1 }), h('td', { text: r.name + (r.pid === me.pid ? ' (나)' : '') + (r.here ? '' : ' · 떠남') }),
         h('td', { text: r.here ? fmt(r.stack) : '-' }), h('td', { text: r.wins }),
         h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) }),
         h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) }),
-        h('td', { text: r.bot || winRateOf(r.name) == null ? '-' : winRateOf(r.name) + '%' })))));
-    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 = 닉네임별로 모든 방에서 쌓인 코인, 승률 = 닉네임별로 모든 방에서 이긴 핸드 ÷ 참여한 핸드예요. 누적이 시작 칩보다 많으면 그만큼(최대 2,000) 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
+        h('td', { text: r.bot || winRateOf(r.name) == null ? '-' : winRateOf(r.name) + '%' }),
+        h('td', { text: r.bot ? '-' : settlesOf(r.name) }), h('td', { text: r.bot ? '-' : bustsOf(r.name) })))));
+    body.appendChild(h('div', { class: 'stat-note', text: `칩 = 지금 이 판에 들고 있는 칩, 손익 = 이 방에서 따거나 잃은 칩, 뱅크 = 닉네임별로 테이블 밖에 보관된 칩이에요. 새 닉네임은 뱅크 ${fmt(NEW_COINS + BANK_OFF)}으로 시작하고, 앉을 때 방의 시작 칩만큼 뱅크에서 꺼내 와요. 뱅크와 칩의 합이 ${fmt(SETTLE_OVER)}을 넘으면 정산(${fmt(BANK_UNIT)}칩 차감, 정산 +1)을 받을 수 있고, 뱅크와 칩을 모두 잃으면 뱅크에 ${fmt(BANK_UNIT)}칩이 충전돼요(올인 +1). 지금까지 ${history.length}핸드 진행.` }));
   }
-  // 시즌 기록: 시즌을 골라 그 시즌의 전체 닉네임 순위를 본다
+  // 전체 기록: 모든 닉네임의 순위
   let seasonPick = null;
   function renderSeason(body) {
-    if (seasonPick == null || !season.list.some(x => x.id === seasonPick)) seasonPick = season.cur;
+    // 시즌제는 폐지: 기록은 한 곳에 계속 쌓인다 (예전에 시즌이 바뀌어 있었다면 그 저장 위치를 그대로 이어 씀)
+    seasonPick = season.cur;
     setSeasonView(seasonPick);
-    const sel = h('select', { class: 'season-sel', 'aria-label': '시즌 선택' }, season.list.slice().sort((a, b) => b.id - a.id).map(x =>
-      h('option', { value: x.id, selected: x.id === seasonPick }, x.name + (x.id === season.cur ? ' (진행 중)' : ''))));
-    sel.addEventListener('change', () => { seasonPick = Number(sel.value); renderHistory(); });
-    body.appendChild(h('div', { class: 'season-head' }, h('b', { text: '시즌' }), sel));
-    const info = season.list.find(x => x.id === seasonPick) || {};
-    const d = t => t ? new Date(t).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '';
-    if (info.start || info.end) body.appendChild(h('div', { class: 'stat-note', text: `기간: ${d(info.start) || '처음'} ~ ${info.end ? d(info.end) : '진행 중'}` }));
-    const list = Object.keys(seasonView.recs).map(k => seasonView.recs[k]).sort((a, b) => b.coins - a.coins);
-    if (!list.length) body.appendChild(h('div', { class: 'empty-note', text: '이 시즌에 저장된 기록이 아직 없어요' }));
+    body.appendChild(h('div', { class: 'stat-title', text: '전체 닉네임 기록' }));
+    // 순위: 정산으로 빠진 칩과 올인으로 충전된 칩을 되돌려 계산한 실제 성적 순
+    const score = r => r.coins + BANK_UNIT * ((r.settles || 0) - (r.busts || 0));
+    const list = Object.keys(seasonView.recs).map(k => seasonView.recs[k]).sort((a, b) => score(b) - score(a));
+    if (!list.length) body.appendChild(h('div', { class: 'empty-note', text: '저장된 기록이 아직 없어요' }));
     else body.appendChild(h('table', { class: 'rank-table' },
-      h('tr', null, h('th', { text: '#' }), h('th', { text: '닉네임' }), h('th', { text: '누적' }), h('th', { text: '판수' }), h('th', { text: '승' }), h('th', { text: '승률' })),
+      h('tr', null, h('th', { text: '#' }), h('th', { text: '닉네임' }), h('th', { text: '뱅크+칩' }), h('th', { text: '정산' }), h('th', { text: '올인' }), h('th', { text: '승률' }), h('th', { text: '판수' })),
       list.map((r, i) => h('tr', null,
         h('td', { text: i + 1 }), h('td', { text: String(r.name || '?').slice(0, 12) + (r.name === me.name ? ' (나)' : '') }),
-        h('td', { class: 'coin', text: fmt(r.coins) }), h('td', { text: r.hands || 0 }), h('td', { text: r.wins || 0 }),
-        h('td', { text: r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) + '%' : '-' })))));
-    body.appendChild(h('div', { class: 'stat-note', text: '모든 방의 기록을 닉네임별로 합친 순위예요. 누적에는 지금 테이블에 들고 있는 칩도 포함돼요. 한 판도 안 친 닉네임은 2,000에서 시작하며 목록에는 첫 판 이후에 나와요.' }));
-    body.appendChild(h('a', { class: 'season-link', href: 'coins.html', target: '_blank', rel: 'noopener', text: '시즌 관리 페이지 열기 (새 시즌 시작)' }));
+        h('td', { class: 'coin', text: fmt(r.coins + BANK_OFF) }), h('td', { text: r.settles || 0 }), h('td', { text: r.busts || 0 }),
+        h('td', { text: r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) + '%' : '-' }), h('td', { text: r.hands || 0 })))));
+    body.appendChild(h('div', { class: 'stat-note', text: '모든 방의 기록을 닉네임별로 합친 순위예요. 뱅크+칩은 뱅크와 지금 테이블에 들고 있는 칩의 합이고, 순위는 정산과 올인 횟수까지 반영한 성적 순이에요. 한 판도 안 친 닉네임은 뱅크 10,000에서 시작하며 목록에는 첫 판 이후에 나와요.' }));
+    body.appendChild(h('a', { class: 'season-link', href: 'coins.html', target: '_blank', rel: 'noopener', text: '기록 페이지 크게 보기' }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }
@@ -1569,5 +1627,5 @@
     if (store.get('recent', []).some(r => r.code === urlCode)) enterRoom(urlCode, false);
     else $('joinBtn').focus();
   }
-  window.__allin = { get S() { return S; }, me, isLeader, peers };
+  window.__allin = { get S() { return S; }, me, isLeader, peers, coinOf, recOf };
 })();
