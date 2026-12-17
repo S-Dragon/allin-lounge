@@ -14,7 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
-  const APP_V = 36; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
+  const APP_V = 37; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -195,7 +195,7 @@
         updateNet();
         const coinTopics = Object.keys(coinSubs).map(coinTopic);
         if (coinTopics.length) c.subscribe(coinTopics, { qos: 1 });
-        c.subscribe(SEASON_TOPIC, { qos: 1 });
+        c.subscribe([SEASON_TOPIC].concat(OLD_DATA), { qos: 1 });
         if (seasonView) c.subscribe(NS + seasonPrefix(seasonView.id) + '#', { qos: 1 });
         c.subscribe([T('s'), T('a'), T('p'), T('h'), T('c')], { qos: 1 }, () => {
           if (gen !== connGen) return;
@@ -245,15 +245,32 @@
     publish('p', { pid: me.pid, name: me.name, t: now });
   }
 
+  // 2026-12-17 Cha 요청: 예전 닉네임 기록(초기화 이전 저장 위치)을 서버에서 지운다.
+  // 보관(retained)된 예전 기록을 받으면 빈 내용으로 덮어써서 삭제한다.
+  const OLD_DATA = ['_coins/#', '_coins2/#', '_probe/#', '_s1/#', '_s2/#', '_s3/#', '_s4/#', '_s5/#'].map(x => NS + x);
+  const OLD_RE = /^(_coins|_coins2|_probe|_s\d+)\/[^#+]+$/;
+  function wipe(topic) { clients.forEach(c => { if (c.connected) { try { c.publish(topic, '', { qos: 1, retain: true }); } catch (e) {} } }); }
+  function purgeOld(topic, buf) {
+    const rest = topic.slice(NS.length);
+    if (!buf || !buf.length) return rest === '_season' || OLD_RE.test(rest);
+    if (OLD_RE.test(rest)) { wipe(topic); return true; }
+    if (rest === '_season') {
+      // 예전 시즌별 저장 위치도 찾아서 지운 뒤, 시즌 설정 자체를 지운다
+      try { const m = JSON.parse(buf.toString()); (m.list || []).slice(0, 60).forEach(x => { if (Number.isInteger(x.id) && x.id > 5 && x.id < 1000) clients.forEach(c => { if (c.connected) c.subscribe(NS + '_s' + x.id + '/#', { qos: 1 }); }); }); } catch (e) {}
+      setTimeout(() => wipe(topic), 6000);
+      return true;
+    }
+    return false;
+  }
   function onMessage(topic, buf) {
+    if (topic.startsWith(NS + '_') && purgeOld(topic, buf)) return;
     let m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
     const sfx = topic.slice(topic.lastIndexOf('/') + 1);
-    if (topic === SEASON_TOPIC) { onSeason(m); return; }
-    const cm = topic.slice(NS.length).match(/^(_coins2|_s(\d+))\/([0-9a-f]+)$/);
+    if (topic === SEASON_TOPIC) return; // 시즌제 폐지: 예전 시즌 설정은 무시
+    const cm = topic.slice(NS.length).match(/^_bank1\/([0-9a-f]+)$/);
     if (cm) {
-      const sid = cm[2] ? Number(cm[2]) : 0;
-      if (sid === season.cur) onCoin(cm[3], m);
-      if (seasonView && seasonView.id === sid) viewRec(cm[3], m);
+      onCoin(cm[1], m);
+      if (seasonView) viewRec(cm[1], m);
       return;
     }
     if (sfx === 'p') {
@@ -337,7 +354,8 @@
   const SEASON_TOPIC = NS + '_season';
   let season = { cur: 0, list: [{ id: 0, name: '프리시즌' }], updated: 0 };
   let seasonView = null; // 시즌 기록 탭에서 보고 있는 시즌 {id, recs}
-  function seasonPrefix(id) { return id ? `_s${id}/` : '_coins2/'; }
+  // 2026-12-17 전체 초기화: 시즌 구분 없이 새 저장 위치 한 곳만 쓴다 (다음에 또 초기화하려면 숫자를 올린다)
+  function seasonPrefix() { return '_bank1/'; }
   function seasonName(id) { const x = season.list.find(v => v.id === id); return x ? x.name : (id ? `시즌 ${id}` : '프리시즌'); }
   function onSeason(m) {
     if (!m || typeof m.cur !== 'number' || !Array.isArray(m.list) || (m.updated || 0) <= (season.updated || 0)) return;

@@ -37,7 +37,7 @@
   <tbody id="rows"></tbody>
 </table></div>
 <p style="margin-top:14px"><a href="./">게임으로 돌아가기</a></p>
-<script src="vendor/mqtt.min.js?v=36"></script>
+<script src="vendor/mqtt.min.js?v=37"></script>
 <script>
 (function () {
   var BROKERS = [
@@ -53,7 +53,7 @@
   var season = { cur: 0, list: [{ id: 0, name: '프리시즌' }], updated: 0 };
   var view = 0, picked = false, recs = {}, clients = [], up = 0;
   function $(id) { return document.getElementById(id); }
-  function prefix(id) { return id ? '_s' + id + '/' : '_coins2/'; }
+  function prefix() { return '_bank1/'; }
   function fmtT(t) {
     if (!t) return '-';
     var d = new Date(t), p = function (n) { return String(n).padStart(2, '0'); };
@@ -104,7 +104,7 @@
     c.on('error', function () {});
     c.on('message', function (topic, buf) {
       var m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
-      if (topic === SEASON_TOPIC) { onSeason(m); return; }
+      if (topic === SEASON_TOPIC) return;
       var pf = NS + prefix(view);
       if (topic.indexOf(pf) !== 0 || !m || typeof m.coins !== 'number') return;
       var key = topic.slice(pf.length), cur = recs[key];
