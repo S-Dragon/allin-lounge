@@ -405,3 +405,10 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .reveal-pop .taunt .say small { display: block; font-size: 10px; font-weight: 700; color: #a56a00; }
 @keyframes revealPop { 0% { opacity: 0; transform: translate(-50%,-50%) scale(.5); } 8% { opacity: 1; transform: translate(-50%,-50%) scale(1.05); } 13%, 90% { opacity: 1; transform: translate(-50%,-50%) scale(1); } 100% { opacity: 0; transform: translate(-50%,-56%) scale(.96); } }
 .update-bar { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 200; background: var(--gold); color: #2a1a00; font-weight: 800; font-size: 13px; padding: 10px 16px; border-radius: 999px; box-shadow: 0 6px 18px rgba(0,0,0,0.5); white-space: nowrap; }
+
+/* ---------- 자리의 누적 금액 · 승률 ---------- */
+.seat .pstat { font-size: 9px; line-height: 1.15; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.seat .pstat span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.seat .pstat .plus { color: #7be0a4; } .seat .pstat .minus { color: #ff8c9a; }
+.seat .pstat .wr { color: #9ecbff; }
+.rank-table th, .rank-table td { white-space: nowrap; }

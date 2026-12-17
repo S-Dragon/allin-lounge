@@ -14,7 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
-  const APP_V = 31; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
+  const APP_V = 32; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -345,11 +345,19 @@
     const playing = p.inHand && S && S.phase !== 'waiting' && S.phase !== 'result';
     return c - (playing && p.startStack != null ? p.startStack : p.stack);
   }
+  // 닉네임별 승률 (모든 방 합산, 이긴 핸드 / 참여한 핸드)
+  function winRateOf(name) {
+    const r = coins[coinKey(name)];
+    return r && r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) : null;
+  }
+  let seatRefresh = null;
   function onCoin(key, m) {
     if (!m || typeof m.coins !== 'number') return;
     const cur = coins[key];
     if (cur && (cur.updated || 0) > (m.updated || 0)) return;
     coins[key] = m;
+    // 자리에 보이는 누적·승률도 갱신 (효과는 다시 재생하지 않음)
+    if (S && !seatRefresh) seatRefresh = setTimeout(() => { seatRefresh = null; if (S) render(S); }, 300);
     if (!$('histModal').classList.contains('hidden') && histTab === 'rank') renderHistory();
     if (S) renderDock(E.player(S, me.pid));
   }
@@ -713,6 +721,7 @@
           S.dealerSeat === p.seat && S.phase !== 'waiting' ? h('div', { class: 'dealer', text: 'D' }) : null,
           h('div', { class: 'name', text: (isMe ? '나 · ' : '') + (p.bot ? '🤖 ' + p.name.replace(/^봇 /, '') : p.name) }),
           lvl ? h('div', { class: 'lvl ' + lvl, text: Bot.LEVELS[lvl] }) : null,
+          statLine(p),
           h('div', { class: 'stack', text: fmt(p.stack) }),
           timer, tag),
         handName);
@@ -771,6 +780,16 @@
     renderMenu(mine);
     if (botSheetPid) renderBotSheet();
     tick();
+  }
+
+  // 자리의 닉네임 아래: 누적 금액 · 승률
+  function statLine(p) {
+    if (p.bot) return null;
+    const w = walletOf(p), wr = winRateOf(p.name);
+    if (w == null) return null;
+    return h('div', { class: 'pstat' },
+      h('span', { class: w > 0 ? 'plus' : w < 0 ? 'minus' : '', text: '누적 ' + (w > 0 ? '+' : '') + fmt(w) }),
+      h('span', { class: 'wr', text: wr == null ? '승률 -' : `승률 ${wr}%` }));
   }
 
   /* ---------- 칩·올인 효과 ---------- */
@@ -1394,13 +1413,14 @@
     list.sort((a, b) => b.net - a.net);
     body.appendChild(h('div', { class: 'stat-title', text: '이 방 순위' }));
     body.appendChild(h('table', { class: 'rank-table' },
-      h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' }), h('th', { text: '누적 코인' })),
+      h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' }), h('th', { text: '누적' }), h('th', { text: '승률' })),
       list.map((r, i) => h('tr', null,
         h('td', { text: i + 1 }), h('td', { text: r.name + (r.pid === me.pid ? ' (나)' : '') + (r.here ? '' : ' · 떠남') }),
         h('td', { text: r.here ? fmt(r.stack) : '-' }), h('td', { text: r.wins }),
         h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) }),
-        h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) })))));
-    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 코인이에요. 누적이 시작 칩보다 많으면 그만큼(최대 2,000) 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
+        h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) }),
+        h('td', { text: r.bot || winRateOf(r.name) == null ? '-' : winRateOf(r.name) + '%' })))));
+    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 = 닉네임별로 모든 방에서 쌓인 코인, 승률 = 닉네임별로 모든 방에서 이긴 핸드 ÷ 참여한 핸드예요. 누적이 시작 칩보다 많으면 그만큼(최대 2,000) 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }

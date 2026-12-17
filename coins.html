@@ -21,7 +21,7 @@
 <h1>코인 기록 (전체 닉네임)</h1>
 <p id="status">중계 서버에 연결 중…</p>
 <table>
-  <thead><tr><th>닉네임</th><th>누적 코인</th><th>판수</th><th>승</th><th>마지막 변경</th></tr></thead>
+  <thead><tr><th>닉네임</th><th>누적 코인</th><th>판수</th><th>승</th><th>승률</th><th>마지막 변경</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 <p style="margin-top:14px"><a href="./">게임으로 돌아가기</a></p>
@@ -50,7 +50,7 @@
     tb.textContent = '';
     list.forEach(function (r) {
       var tr = document.createElement('tr');
-      [String(r.name || '?').slice(0, 12), Number(r.coins).toLocaleString('ko-KR'), r.hands || 0, r.wins || 0, fmt(r.updated)].forEach(function (v, i) {
+      [String(r.name || '?').slice(0, 12), Number(r.coins).toLocaleString('ko-KR'), r.hands || 0, r.wins || 0, r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) + '%' : '-', fmt(r.updated)].forEach(function (v, i) {
         var td = document.createElement('td');
         td.textContent = v;
         if (i === 1) td.className = r.coins < 0 ? 'neg' : 'pos';
