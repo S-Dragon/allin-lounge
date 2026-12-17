@@ -288,6 +288,9 @@
     if (S.phase === 'result' && S.result && local.resultHand !== S.result.handNo) {
       local.resultHand = S.result.handNo; local.resultAt = now;
       mergeHistory([S.result]);
+    } else if (S.phase === 'result' && S.result && S.result.rev && !(prev && prev.result && prev.result.rev && prev.result.handNo === S.result.handNo)) {
+      local.resultAt = now; // 패를 공개하면 볼 시간을 다시 준다
+      mergeHistory([S.result]);
     }
     if (pending && (S.turnSeq !== pending.turnSeq || S.turn !== me.pid)) pending = null;
     if (S.turn !== me.pid) raiseOpen = false;
@@ -301,7 +304,11 @@
   function mergeHistory(list) {
     const byNo = new Map(history.map(x => [x.handNo + ':' + x.time, x]));
     let changed = false;
-    list.forEach(x => { if (x && x.handNo && !byNo.has(x.handNo + ':' + x.time)) { byNo.set(x.handNo + ':' + x.time, x); changed = true; } });
+    list.forEach(x => {
+      if (!x || !x.handNo) return;
+      const k = x.handNo + ':' + x.time, old = byNo.get(k);
+      if (!old || (x.rev && !old.rev)) { byNo.set(k, x); changed = true; }
+    });
     if (!changed) return;
     history = [...byNo.values()].sort((a, b) => b.time - a.time).slice(0, 200);
     store.set('hist.' + code, history.slice(0, 100));
@@ -408,6 +415,10 @@
   // 사람 1명 이상 + 총 2명 이상이어야 진행 (봇끼리만 돌지 않게)
   function canPlay(s) { return E.canStart(s) && s.players.some(p => !p.bot && E.eligible(p)); }
 
+  // 지금 진행 중인 핸드에 아직 살아 있는지
+  function busyInHand(s, p) { return p.inHand && !p.folded && s.phase !== 'waiting' && s.phase !== 'result'; }
+  function dropLeaving(s) { s.players.filter(p => p.leaving).forEach(p => E.removePlayer(s, p.pid)); }
+
   function createRoom(settings) {
     S = E.newState(code, settings);
     E.addPlayer(S, me.pid, me.name, 0, coinOf(me.name) || 0);
@@ -421,7 +432,7 @@
   function handleAction(a) {
     if (!a || !a.pid || !S) return;
     const p = E.player(S, a.pid);
-    let err = null;
+    let err = null, republishHist = false;
     work(s => {
       const pl = E.player(s, a.pid);
       switch (a.type) {
@@ -433,6 +444,19 @@
           break;
         }
         case 'leave': if (!pl) return false; E.removePlayer(s, a.pid); break;
+        case 'show': {
+          const r = E.revealWinner(s, a.pid);
+          if (!r.ok) return false;
+          republishHist = true;
+          break;
+        }
+        case 'standup': {
+          // 일어서기: 핸드에 참여 중이면 그 핸드가 끝난 뒤에 자리를 비운다 (다시 누르면 취소)
+          if (!pl) return false;
+          if (pl.leaving) { pl.leaving = false; break; }
+          if (busyInHand(s, pl)) pl.leaving = true; else E.removePlayer(s, a.pid);
+          break;
+        }
         case 'rebuy':
           if (!pl) return false;
           if (pl.stack > 0) { err = '칩이 다 떨어졌을 때만 리바이할 수 있어요'; return false; }
@@ -470,6 +494,7 @@
         case 'rename': if (!pl) return false; pl.name = String(a.name || pl.name).slice(0, 12); break;
         case 'start':
           if (s.phase !== 'waiting' && s.phase !== 'result') return false;
+          dropLeaving(s);
           if (!canPlay(s)) { err = '칩이 있는 참가자가 2명 이상 필요해요 (봇을 추가해 보세요)'; return false; }
           E.startHand(s); break;
         case 'setgame':
@@ -496,6 +521,10 @@
         default: return false;
       }
     });
+    if (republishHist && S.result) {
+      // 공개된 패가 핸드 기록에도 남게 다시 배포
+      publish('h', [S.result].concat(history.filter(x => !(x.handNo === S.result.handNo && x.time === S.result.time))).slice(0, 40), true);
+    }
     if (err && a.pid === me.pid) toast(err);
     else if (err) publish('p', { pid: me.pid, name: me.name, t: Date.now(), errTo: a.pid, err });
     void p;
@@ -530,6 +559,10 @@
     const gone = S.players.filter(p => !p.bot && p.away && now - (p.awayAt || now) > REMOVE_AWAY_MS &&
       (!p.inHand || p.folded || S.phase === 'waiting' || S.phase === 'result') && S.turn !== p.pid);
     if (gone.length) work(s => { gone.forEach(g => { if (E.player(s, g.pid)) E.removePlayer(s, g.pid); }); });
+    // 일어서기 예약: 폴드했거나 핸드에 없으면 바로 자리에서 뺀다 (결과 화면 동안은 자리를 유지)
+    if (S.phase !== 'result' && S.players.some(p => p.leaving && !busyInHand(S, p))) {
+      work(s => { s.players.filter(p => p.leaving && !busyInHand(s, p)).forEach(p => E.removePlayer(s, p.pid)); });
+    }
     const betting = E.isBetting(S);
     if (betting && S.runout) {
       if (now - local.stateAt > RUNOUT_MS) work(s => { E.runoutStep(s); });
@@ -560,9 +593,11 @@
         work(s => { if (s.turnSeq !== seq) return false; E.autoAct(s, s.turn); });
       }
     } else if (S.phase === 'result' && S.autoNext) {
-      const resMs = S.result && S.result.showdown ? RESULT_MS + 1500 : RESULT_MS - 2000;
+      const askable = S.result && !S.result.showdown && S.result.winners.some(w => { const wp = E.player(S, w.pid); return wp && !wp.bot && !wp.away; });
+      const resMs = S.result && S.result.showdown ? RESULT_MS + 1500 : (S.result && S.result.rev ? RESULT_MS - 1500 : askable ? RESULT_MS : RESULT_MS - 2000);
       if (now - local.resultAt > resMs) {
         work(s => {
+          dropLeaving(s);
           s.players.forEach(p => { if (p.bot && p.stack === 0) { p.stack = s.settings.stack; p.rebuys = (p.rebuys || 0) + 1; } });
           if (canPlay(s)) E.startHand(s);
           else { s.phase = 'waiting'; s.result = s.result; }
@@ -642,6 +677,7 @@
       else if (p.inHand && p.allin && S.phase !== 'waiting') tag = h('span', { class: 'tag allin', text: '올인' });
       else if (p.inHand && p.folded && S.phase !== 'waiting') tag = h('span', { class: 'tag', text: '폴드' });
       else if (S.phase === 'open' && p.inHand && !p.opened) tag = h('span', { class: 'tag act', text: '고르는 중' });
+      else if (p.leaving) tag = h('span', { class: 'tag', text: '곧 일어남' });
       else if (p.away) tag = h('span', { class: 'tag kick', text: mine ? '끊김 · 내보내기' : '연결 끊김' });
       else if (p.sitOut) tag = h('span', { class: 'tag', text: '자리 비움' });
       else if (p.stack === 0 && !p.inHand) tag = h('span', { class: 'tag', text: '칩 없음' });
@@ -763,6 +799,16 @@
     if (!calm) { const t = $('table'); t.classList.remove('shake'); void t.offsetWidth; t.classList.add('shake'); setTimeout(() => t.classList.remove('shake'), 600); }
     buzz([120, 50, 220]);
   }
+  // 폴드·체크·콜·레이즈 등을 테이블 가운데에 크게 잠깐 보여줌
+  function actionStamp(name, text) {
+    const fx = $('fx');
+    fx.querySelectorAll('.act-stamp').forEach(x => x.remove());
+    const kind = /폴드/.test(text) ? 'fold' : /체크|스테이/.test(text) ? 'check' : /콜/.test(text) ? 'call' : /레이즈|벳/.test(text) ? 'raise' : 'etc';
+    const m = String(text).match(/^(\S+)\s*(.*)$/) || [0, text, ''];
+    const el = h('div', { class: 'act-stamp ' + kind }, h('b', { text: kind === 'etc' ? text : m[1] }), kind !== 'etc' && m[2] ? h('i', { text: m[2] }) : null, h('span', { text: name }));
+    fx.appendChild(el);
+    setTimeout(() => el.remove(), 1250);
+  }
   function coinRain() {
     const fx = $('fx');
     for (let i = 0; i < 36; i++) {
@@ -805,9 +851,10 @@
     }
     // 3) 올인 선언
     const la = S.lastAction;
-    if (la && (!prev.lastAction || prev.lastAction.seq !== la.seq || !sameHand) && /올인/.test(la.text)) {
+    if (la && (!prev.lastAction || prev.lastAction.seq !== la.seq || !sameHand)) {
       const p = E.player(S, la.pid);
-      allinBanner(p ? p.name : '');
+      if (/올인/.test(la.text)) allinBanner(p ? p.name : '');
+      else if (S.phase !== 'result') actionStamp(p ? p.name : '', la.text);
     }
   }
 
@@ -815,8 +862,10 @@
   function renderResult(result) {
     const box = $('result'), veil = $('veil');
     if (!result || local.dismissed === result.handNo) { box.classList.add('hidden'); veil.classList.add('hidden'); box.textContent = ''; return; }
-    if (box.dataset.hand === String(result.handNo) && !box.classList.contains('hidden')) return;
-    box.dataset.hand = result.handNo;
+    const canAsk = !result.showdown && !result.rev && local.noShow !== result.handNo && result.handNo === S.handNo && result.winners.some(w => w.pid === me.pid) && E.getHole(S, me.pid).length > 0;
+    const rkey = result.handNo + ':' + (result.rev || '') + ':' + (canAsk ? 'ask' : '');
+    if (box.dataset.hand === rkey && !box.classList.contains('hidden')) return;
+    box.dataset.hand = rkey;
     box.textContent = '';
     const slow = !!result.showdown;
     const D = (el, sec) => { el.style.animationDelay = sec.toFixed(2) + 's'; return el; };
@@ -839,7 +888,14 @@
       } else {
         row.appendChild(D(h('div', { class: 'hname stamp', text: '상대 모두 폴드' }), t + 0.3));
         t += 0.7;
+        const rv = result.rev === w.pid ? (result.shown || []).find(x => x.pid === w.pid) : null;
+        if (rv) {
+          const cs = rv.cards.concat(rv.ups || []);
+          row.appendChild(h('div', { class: 'best n' + cs.length }, cs.map((c, i) => D(cardEl(c, 'slowflip'), t + i * 0.2))));
+          t += cs.length * 0.2 + 0.2;
+        }
       }
+      if (result.rev === w.pid) row.appendChild(D(h('div', { class: 'rev-note sm', text: '패를 공개했어요' }), t));
       row.appendChild(D(amt, t));
       countUp(amt, w.amount, t, slow ? 0.8 : 0.4);
       box.appendChild(row);
@@ -850,6 +906,14 @@
       box.appendChild(D(h('div', { class: 'others sm' }, others.map(o =>
         h('div', { class: 'orow' }, h('span', { class: 'who', text: o.name }), h('span', { class: 'mini n' + (o.cards.length + (o.ups || []).length) }, o.cards.concat(o.ups || []).map(c => cardEl(c))), h('span', { class: 'hn', text: o.hand ? o.hand.replace(/ \(.*\)/, '') : '' })))), t));
       t += 0.4;
+    }
+    if (canAsk) {
+      box.appendChild(D(h('div', { class: 'ask sm' },
+        h('div', { text: '내 승리 패를 공개할까요?' }),
+        h('div', { class: 'ask-btns' },
+          h('button', { class: 'yes', text: '공개하기', onclick: () => { sendAction({ type: 'show' }); } }),
+          h('button', { class: 'no', text: '숨기기', onclick: () => { local.noShow = result.handNo; renderResult(result); } }))), t));
+      t += 0.2;
     }
     box.appendChild(D(h('div', { class: 'next sm', text: S.autoNext ? '잠시 후 다음 핸드가 시작돼요' : '' }), t));
     veil.classList.remove('hidden');
@@ -993,7 +1057,8 @@
         acts.appendChild(h('button', { class: 'act call', style: 'grid-column:1/-1', onclick: () => sendAction({ type: 'sitout', val: false }) }, '자리로 돌아오기'));
         return;
       }
-      if (S.phase === 'waiting') msg = '게임 시작을 기다리는 중';
+      if (mine.leaving) msg = '이번 핸드가 끝나면 자리에서 일어나요';
+      else if (S.phase === 'waiting') msg = '게임 시작을 기다리는 중';
       else if (S.phase === 'result') msg = '핸드 종료';
       else if (mine.inHand && mine.folded) msg = '폴드했어요 · 다음 핸드를 기다려요';
       else if (!mine.inHand) msg = '다음 핸드부터 참여해요';
@@ -1057,6 +1122,11 @@
     m.querySelector('[data-act=sitout]').disabled = !mine;
     m.querySelector('[data-act=rebuy]').disabled = !(mine && mine.stack === 0);
     m.querySelector('[data-act=leave]').disabled = !mine;
+    m.querySelector('[data-act=leave]').textContent = mine && mine.leaving ? '일어서기 취소' : '일어서기';
+    const sb = $('standBtn');
+    sb.classList.toggle('hidden', !mine);
+    sb.classList.toggle('on', !!(mine && mine.leaving));
+    sb.textContent = mine && mine.leaving ? '일어서기 취소' : '일어서기';
     m.querySelectorAll('[data-act=addbot]').forEach(b => { b.disabled = !mine || S.players.length >= E.MAX_SEATS; });
     m.querySelector('[data-act=kickbot]').disabled = !S.players.some(p => p.bot);
     m.querySelectorAll('[data-act=game]').forEach(b => {
@@ -1109,13 +1179,22 @@
     if (act === 'addbot') sendAction({ type: 'addbot', level: e.target.dataset.level || 'normal' });
     if (act === 'kickbot') sendAction({ type: 'kickbot' });
     if (act === 'game') sendAction({ type: 'setgame', game: e.target.dataset.game });
-    if (act === 'leave' && mine) { if (confirm('자리에서 일어날까요? 칩은 이 방에 보관돼요.')) sendAction({ type: 'leave' }); }
+    if (act === 'leave' && mine) standUp();
     if (act === 'rename') {
       const n = (prompt('새 닉네임', me.name) || '').trim();
       if (n) { me.name = n.slice(0, 12); store.set('name', me.name); $('nick').value = me.name; if (mine) sendAction({ type: 'rename', name: me.name }); sendPing(true); }
     }
     if (act === 'exit') exitRoom();
   });
+  function standUp() {
+    const mine = S && E.player(S, me.pid);
+    if (!mine) return;
+    if (mine.leaving) toast('일어서기를 취소했어요');
+    else if (busyInHand(S, mine)) toast('이번 핸드가 끝나면 자리에서 일어나요', 2600);
+    else toast('자리에서 일어났어요. 빈 자리를 누르면 다시 앉아요', 2600);
+    sendAction({ type: 'standup' });
+  }
+  $('standBtn').onclick = standUp;
   $('backBtn').onclick = () => { if (confirm('방에서 나갈까요? 같은 코드로 다시 들어오면 새로 앉을 수 있어요.')) exitRoom(); };
   function exitRoom() {
     // 자리에서 일어나고 나서 연결을 끊는다

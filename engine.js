@@ -698,6 +698,26 @@
     s.deadPot = 0; s.deadContrib = [];
   }
 
+  // 상대가 모두 폴드해서 이긴 사람이 원하면 자기 패를 공개
+  function revealWinner(s, pid) {
+    const r = s.result;
+    if (s.phase !== 'result' || !r || r.showdown || r.rev || r.handNo !== s.handNo) return { ok: false, err: '지금은 공개할 수 없어요' };
+    const w = r.winners.find(x => x.pid === pid), p = player(s, pid);
+    if (!w || !p) return { ok: false, err: '이긴 사람만 공개할 수 있어요' };
+    const hole = getHole(s, pid);
+    if (!hole.length) return { ok: false, err: '공개할 카드가 없어요' };
+    s.shown[pid] = hole;
+    const all = allCards(s, pid, hole);
+    const e = all.length >= 5 ? best5(all) : null;
+    if (e) w.hand = { name: e.name, cards: e.cards, cat: e.score[0] };
+    r.shown.push({ pid, name: p.name, cards: hole, ups: (s.ups[pid] || []).slice(), hand: e ? e.name : null, best: e ? e.cards : null });
+    const rp = r.players.find(x => x.pid === pid); if (rp) rp.cards = hole;
+    r.rev = pid;
+    addLog(s, `${p.name}: 패 공개 ${hole.join(' ')}${e ? ' · ' + e.name : ''}`);
+    r.log = s.log.slice();
+    return { ok: true };
+  }
+
   // 시간 초과/자리비움 시 자동 액션
   function autoAct(s, pid) {
     if (s.phase === 'draw' && s.turn === pid) return applyDraw(s, pid, []);
@@ -710,6 +730,6 @@
     RANKS, SUITS, MAX_SEATS, newDeck, shuffle, eval5, best5, cmpScore, handName,
     newState, addPlayer, removePlayer, startHand, applyAction, legal, autoAct, runoutStep,
     canStart, eligible, player, bySeat, freeSeats, getHole, potTotal, computePots, hide, reveal, fmt,
-    GAMES, gameOf, isBetting, phaseName, allCards, partScore, pickOpen, applyDraw, applyOpen, autoOpen, getDeck
+    GAMES, gameOf, isBetting, phaseName, allCards, partScore, pickOpen, applyDraw, applyOpen, autoOpen, getDeck, revealWinner
   };
 });
