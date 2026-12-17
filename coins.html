@@ -36,7 +36,7 @@
   ];
   var dev = new URLSearchParams(location.search).get('dev');
   if (dev && /^ws:\/\/(localhost|127\.0\.0\.1):\d+$/.test(dev)) BROKERS = [[dev + '/mqtt']];
-  var TOPIC = 'allin-lounge/v1/_coins2/';
+  var TOPIC = 'allin-lounge/v1/' + (new URLSearchParams(location.search).get('old') ? '_coins' : '_coins2') + '/';
   var recs = {}, up = 0;
   function fmt(t) {
     if (!t) return '-';
