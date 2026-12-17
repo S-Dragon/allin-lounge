@@ -66,8 +66,17 @@
     return win / iters;
   }
 
+  // AI 수준: 쉬움은 대충 보고 자주 따라오고, 어려움은 더 정확히 계산하고 큰 베팅 앞에서 신중함
+  const LEVELS = { easy: '쉬움', normal: '보통', hard: '어려움' };
+  const LV = {
+    easy: { iters: 0.3, noise: 0.2, raise: 0.12, bluff: 0.03, loose: 0.14, respect: 0 },
+    normal: { iters: 1, noise: 0, raise: 0, bluff: 0.07, loose: 0, respect: 0 },
+    hard: { iters: 2.5, noise: 0, raise: -0.02, bluff: 0.1, loose: -0.01, respect: 0.16 }
+  };
+  function levelOf(p) { return p && LV[p.level] ? p.level : 'normal'; }
+
   // 파이브카드 드로우: 버릴 카드 고르기 (버릴 카드의 위치 목록)
-  function drawPick(hole) {
+  function drawPick(hole, level) {
     const sc = E.eval5(hole);
     const vals = hole.map(c => E.RANKS.indexOf(c[0]) + 2);
     const all = [0, 1, 2, 3, 4];
@@ -75,6 +84,10 @@
     const cnt = {};
     vals.forEach(v => { cnt[v] = (cnt[v] || 0) + 1; });
     if (sc[0] >= 1) return all.filter(i => cnt[vals[i]] === 1); // 페어·투페어·트리플: 짝 없는 카드만 교체
+    if (level === 'easy') { // 쉬움: 플러시·스트레이트를 노리지 않고 높은 카드 2장만 남김
+      const ord = all.slice().sort((a, b) => vals[b] - vals[a]);
+      return ord.slice(2);
+    }
     // 플러시 4장
     for (const su of E.SUITS) { const same = all.filter(i => hole[i][1] === su); if (same.length === 4) return all.filter(i => hole[i][1] !== su); }
     // 양방 스트레이트 4장
@@ -91,18 +104,22 @@
 
   // 봇 한 번의 결정
   function decide(s, pid) {
-    if (s.phase === 'draw') return s.turn === pid ? { type: 'draw', idx: drawPick(E.getHole(s, pid)) } : null;
+    const lvName = levelOf(E.player(s, pid)), lv = LV[lvName];
+    if (s.phase === 'draw') return s.turn === pid ? { type: 'draw', idx: drawPick(E.getHole(s, pid), lvName) } : null;
     const L = E.legal(s, pid);
     if (!L) return null;
     const p = E.player(s, pid);
     const hole = E.getHole(s, pid);
     const opp = s.players.filter(o => o.pid !== pid && o.inHand && !o.folded).length;
-    const eq = E.gameOf(s) === 'holdem'
-      ? equity(hole, s.board, Math.max(1, Math.min(opp, 4)), s.board.length ? 220 : 160)
-      : equityOpen(s, pid, 160);
+    let eq = E.gameOf(s) === 'holdem'
+      ? equity(hole, s.board, Math.max(1, Math.min(opp, 4)), Math.round((s.board.length ? 220 : 160) * lv.iters))
+      : equityOpen(s, pid, Math.round(160 * lv.iters));
     const pot = L.pot;
     const potOdds = L.toCall > 0 ? L.toCall / (pot + L.toCall) : 0;
     const r = Math.random();
+    if (lv.noise) eq = Math.max(0, Math.min(1, eq + (Math.random() - 0.5) * 2 * lv.noise));
+    // 어려움: 상대가 크게 베팅할수록 상대 패가 좋다고 보고 내 승률을 낮춰 잡음
+    if (lv.respect && L.toCall > 0) eq -= lv.respect * Math.min(1, L.toCall / Math.max(1, pot - L.toCall));
     // 성격: 봇마다 살짝 다른 공격성
     const aggr = 0.85 + ((p.seat * 37) % 30) / 100;
     const strong = 1 / (opp + 1) + 0.25; // 평균보다 확실히 좋은 패
@@ -111,14 +128,19 @@
       to = Math.max(L.minTo, Math.min(L.maxTo, to));
       return to >= L.maxTo ? { type: 'allin' } : { type: 'raise', to };
     };
-    if (L.canRaise && (eq * aggr > strong + 0.15 || (eq * aggr > strong && r < 0.5))) {
+    if (L.canRaise && (eq * aggr > strong + 0.15 + lv.raise || (eq * aggr > strong + lv.raise && r < 0.5))) {
+      if (lvName === 'hard') {
+        // 어려움: 아주 좋은 패는 가끔 숨기고, 패가 좋을수록 크게 베팅
+        if (eq > 0.8 && L.canCheck && r < 0.15) return { type: 'check' };
+        return raiseTo(eq > 0.8 ? (r < 0.5 ? 1 : 0.75) : 0.6);
+      }
       if (eq > 0.85 && r < 0.3) return raiseTo(1.2);
       return raiseTo(r < 0.5 ? 0.5 : 0.75);
     }
     // 가끔 블러핑
-    if (L.canRaise && L.canCheck && r < 0.07 * aggr) return raiseTo(0.5);
+    if (L.canRaise && L.canCheck && r < lv.bluff * aggr) return raiseTo(lvName === 'hard' ? 0.66 : 0.5);
     if (L.canCheck) return { type: 'check' };
-    if (eq > potOdds + 0.03 || (L.toCall <= s.settings.bb && eq > 0.18)) return { type: 'call' };
+    if (eq > potOdds + 0.03 - lv.loose || (L.toCall <= s.settings.bb && eq > 0.18)) return { type: 'call' };
     return { type: 'fold' };
   }
 
@@ -128,5 +150,5 @@
     return '봇 ' + Math.floor(Math.random() * 100);
   }
 
-  return { decide, equity, equityOpen, drawPick, pickName };
+  return { decide, equity, equityOpen, drawPick, pickName, LEVELS, levelOf };
 });

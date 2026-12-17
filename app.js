@@ -445,6 +445,13 @@
           const bid = 'bot_' + uid();
           E.addPlayer(s, bid, Bot.pickName(s));
           E.player(s, bid).bot = true;
+          E.player(s, bid).level = Bot.LEVELS[a.level] ? a.level : 'normal';
+          break;
+        }
+        case 'botlevel': {
+          const t = E.player(s, a.target);
+          if (!pl || !t || !t.bot || !Bot.LEVELS[a.level] || t.level === a.level) return false;
+          t.level = a.level;
           break;
         }
         case 'kick': {
@@ -456,7 +463,7 @@
         case 'kickbot': {
           const bots = s.players.filter(x => x.bot);
           if (!bots.length) { err = '내보낼 봇이 없어요'; return false; }
-          const target = bots.find(x => !x.inHand || x.folded || s.phase === 'waiting' || s.phase === 'result') || bots[bots.length - 1];
+          const target = (a.target && bots.find(x => x.pid === a.target)) || bots.find(x => !x.inHand || x.folded || s.phase === 'waiting' || s.phase === 'result') || bots[bots.length - 1];
           E.removePlayer(s, target.pid);
           break;
         }
@@ -654,12 +661,16 @@
         local.lastBubble = { pid: p.pid, at: Date.now() };
       }
       const canKick = mine && !isMe && !p.bot && p.away;
+      if (p.bot && mine) cls.push('botseat');
+      const lvl = p.bot ? Bot.levelOf(p) : null;
       const el = h('div', { class: cls.join(' '), style: `left:${pos.x}%;top:${pos.y}%`,
-        onclick: canKick ? () => { if (confirm(`연결이 끊긴 ${p.name} 님을 내보낼까요?`)) sendAction({ type: 'kick', target: p.pid }); } : null },
+        onclick: canKick ? () => { if (confirm(`연결이 끊긴 ${p.name} 님을 내보낼까요?`)) sendAction({ type: 'kick', target: p.pid }); }
+          : (p.bot && mine ? () => openBotSheet(p.pid) : null) },
         bubble, cards,
         h('div', { class: 'plate' },
           S.dealerSeat === p.seat && S.phase !== 'waiting' ? h('div', { class: 'dealer', text: 'D' }) : null,
           h('div', { class: 'name', text: (isMe ? '나 · ' : '') + (p.bot ? '🤖 ' + p.name.replace(/^봇 /, '') : p.name) }),
+          lvl ? h('div', { class: 'lvl ' + lvl, text: Bot.LEVELS[lvl] }) : null,
           h('div', { class: 'stack', text: fmt(p.stack) }),
           timer, tag),
         handName);
@@ -716,6 +727,7 @@
     renderResult(result);
     renderDock(mine);
     renderMenu(mine);
+    if (botSheetPid) renderBotSheet();
     tick();
   }
 
@@ -1045,7 +1057,7 @@
     m.querySelector('[data-act=sitout]').disabled = !mine;
     m.querySelector('[data-act=rebuy]').disabled = !(mine && mine.stack === 0);
     m.querySelector('[data-act=leave]').disabled = !mine;
-    m.querySelector('[data-act=addbot]').disabled = !mine || S.players.length >= E.MAX_SEATS;
+    m.querySelectorAll('[data-act=addbot]').forEach(b => { b.disabled = !mine || S.players.length >= E.MAX_SEATS; });
     m.querySelector('[data-act=kickbot]').disabled = !S.players.some(p => p.bot);
     m.querySelectorAll('[data-act=game]').forEach(b => {
       const on = b.dataset.game === (E.GAMES[S.settings.game] ? S.settings.game : 'holdem');
@@ -1053,6 +1065,25 @@
       b.classList.toggle('on', on); b.disabled = !mine;
     });
   }
+
+  // 봇 설정 창: AI 수준 바꾸기 / 내보내기
+  let botSheetPid = null;
+  const BOT_DESC = { easy: '대충 보고 자주 따라와요', normal: '승률을 계산해서 쳐요', hard: '더 정확히 계산하고 큰 베팅은 조심해요' };
+  function openBotSheet(pid) { botSheetPid = pid; $('botModal').classList.remove('hidden'); renderBotSheet(); }
+  function closeBotSheet() { botSheetPid = null; $('botModal').classList.add('hidden'); }
+  function renderBotSheet() {
+    const p = S && botSheetPid && E.player(S, botSheetPid);
+    if (!p || !p.bot) { closeBotSheet(); return; }
+    const cur = Bot.levelOf(p);
+    const body = $('botBody'); body.textContent = '';
+    $('botTitle').textContent = '🤖 ' + p.name.replace(/^봇 /, '') + ' · AI 수준';
+    Object.keys(Bot.LEVELS).forEach(lv => body.appendChild(h('button', { class: 'lv-opt' + (lv === cur ? ' on' : ''),
+      onclick: () => { sendAction({ type: 'botlevel', target: p.pid, level: lv }); } },
+      h('b', { text: (lv === cur ? '✓ ' : '') + Bot.LEVELS[lv] }), h('small', { text: BOT_DESC[lv] }))));
+    body.appendChild(h('button', { class: 'lv-opt out', text: '이 봇 내보내기', onclick: () => { sendAction({ type: 'kickbot', target: p.pid }); closeBotSheet(); } }));
+  }
+  $('botClose').onclick = closeBotSheet;
+  $('botModal').addEventListener('click', e => { if (e.target === $('botModal')) closeBotSheet(); });
 
   // 타이머 바
   function tick() {
@@ -1075,7 +1106,7 @@
     const mine = S && E.player(S, me.pid);
     if (act === 'sitout' && mine) sendAction({ type: 'sitout', val: !mine.sitOut });
     if (act === 'rebuy') sendAction({ type: 'rebuy' });
-    if (act === 'addbot') sendAction({ type: 'addbot' });
+    if (act === 'addbot') sendAction({ type: 'addbot', level: e.target.dataset.level || 'normal' });
     if (act === 'kickbot') sendAction({ type: 'kickbot' });
     if (act === 'game') sendAction({ type: 'setgame', game: e.target.dataset.game });
     if (act === 'leave' && mine) { if (confirm('자리에서 일어날까요? 칩은 이 방에 보관돼요.')) sendAction({ type: 'leave' }); }
