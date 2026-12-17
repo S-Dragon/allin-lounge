@@ -14,7 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
-  const APP_V = 33; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
+  const APP_V = 35; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -132,6 +132,7 @@
   const T = sfx => NS + code + '/' + sfx;
 
   function enterRoom(c, settings) {
+    chatLog.length = 0; chatUnread = 0; $('chatBar').classList.add('hidden'); renderChat();
     code = c; S = null; history = store.get('hist.' + code, []); myHoles = store.get('myholes.' + code, {}); peers.clear();
     createdByMe = !!settings;
     watchCoin(me.name);
@@ -194,7 +195,9 @@
         updateNet();
         const coinTopics = Object.keys(coinSubs).map(coinTopic);
         if (coinTopics.length) c.subscribe(coinTopics, { qos: 1 });
-        c.subscribe([T('s'), T('a'), T('p'), T('h')], { qos: 1 }, () => {
+        c.subscribe(SEASON_TOPIC, { qos: 1 });
+        if (seasonView) c.subscribe(NS + seasonPrefix(seasonView.id) + '#', { qos: 1 });
+        c.subscribe([T('s'), T('a'), T('p'), T('h'), T('c')], { qos: 1 }, () => {
           if (gen !== connGen) return;
           if (!firstOk) { firstOk = true; connectedAt = Date.now(); }
           sendPing(true);
@@ -245,7 +248,14 @@
   function onMessage(topic, buf) {
     let m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
     const sfx = topic.slice(topic.lastIndexOf('/') + 1);
-    if (topic.indexOf(NS + '_coins2/') === 0) { onCoin(sfx, m); return; }
+    if (topic === SEASON_TOPIC) { onSeason(m); return; }
+    const cm = topic.slice(NS.length).match(/^(_coins2|_s(\d+))\/([0-9a-f]+)$/);
+    if (cm) {
+      const sid = cm[2] ? Number(cm[2]) : 0;
+      if (sid === season.cur) onCoin(cm[3], m);
+      if (seasonView && seasonView.id === sid) viewRec(cm[3], m);
+      return;
+    }
     if (sfx === 'p') {
       if (!m || !m.pid || m.pid === me.pid) return;
       if (m.errTo === me.pid && m.err) toast(String(m.err).slice(0, 60));
@@ -264,6 +274,8 @@
       if (isLeader()) handleAction(m);
     } else if (sfx === 'h') {
       if (Array.isArray(m)) mergeHistory(m);
+    } else if (sfx === 'c') {
+      onChat(m);
     }
   }
 
@@ -294,7 +306,7 @@
       mergeHistory([S.result]);
       // 결과창을 닫았던 사람에게도 다시 보여주고, 테이블 전체에 크게 띄운다
       if (local.dismissed === S.result.handNo) local.dismissed = -1;
-      if (prev) setTimeout(() => { if (S && S.result && S.result.rev) revealPop(S.result); }, 50);
+      if (prev) setTimeout(() => { if (S && S.result && S.result.rev) tauntBubble(S.result); }, 50);
     }
     if ((S.appv || 0) > APP_V) needUpdate(S.appv);
     if (pending && (S.turnSeq !== pending.turnSeq || S.turn !== me.pid)) pending = null;
@@ -320,6 +332,46 @@
     if (!$('histModal').classList.contains('hidden')) renderHistory();
   }
 
+  /* ---------- 시즌 ---------- */
+  // 시즌 설정은 중계 서버에 보관. 시즌마다 누적 기록 저장 위치가 달라서 지난 시즌 기록이 그대로 남는다.
+  const SEASON_TOPIC = NS + '_season';
+  let season = { cur: 0, list: [{ id: 0, name: '프리시즌' }], updated: 0 };
+  let seasonView = null; // 시즌 기록 탭에서 보고 있는 시즌 {id, recs}
+  function seasonPrefix(id) { return id ? `_s${id}/` : '_coins2/'; }
+  function seasonName(id) { const x = season.list.find(v => v.id === id); return x ? x.name : (id ? `시즌 ${id}` : '프리시즌'); }
+  function onSeason(m) {
+    if (!m || typeof m.cur !== 'number' || !Array.isArray(m.list) || (m.updated || 0) <= (season.updated || 0)) return;
+    const list = m.list.filter(x => x && Number.isInteger(x.id) && x.id >= 0 && x.id < 1000).slice(0, 60)
+      .map(x => ({ id: x.id, name: String(x.name || (x.id ? `시즌 ${x.id}` : '프리시즌')).slice(0, 20), start: x.start || 0, end: x.end || 0 }));
+    if (!list.some(x => x.id === m.cur)) return;
+    const oldCur = season.cur;
+    season = { cur: m.cur, list, updated: m.updated };
+    if (oldCur !== season.cur) {
+      // 누적 기록을 새 시즌 것으로 바꿔서 다시 받는다
+      const keys = Object.keys(coinSubs);
+      if (keys.length) clients.forEach(c => { if (c.connected) c.unsubscribe(keys.map(k => NS + seasonPrefix(oldCur) + k)); });
+      keys.forEach(k => { delete coins[k]; delete coinSubs[k]; });
+      watchCoin(me.name);
+      if (S) S.players.forEach(p => { if (!p.bot) watchCoin(p.name); });
+      if (S) toast(`지금 시즌: ${seasonName(season.cur)}`, 3000);
+      seasonPick = null; // 시즌 기록 탭도 새 시즌을 기본으로
+    }
+    if (S) render(S);
+    if (!$('histModal').classList.contains('hidden')) renderHistory();
+  }
+  function viewRec(key, m) {
+    if (!m || typeof m.coins !== 'number') return;
+    const cur = seasonView.recs[key];
+    if (cur && (cur.updated || 0) > (m.updated || 0)) return;
+    seasonView.recs[key] = m;
+    if (!$('histModal').classList.contains('hidden') && histTab === 'season') { clearTimeout(viewRec.t); viewRec.t = setTimeout(renderHistory, 150); }
+  }
+  function setSeasonView(id) {
+    if (seasonView && seasonView.id === id) return;
+    clients.forEach(c => { if (!c.connected) return; if (seasonView) c.unsubscribe(NS + seasonPrefix(seasonView.id) + '#'); if (id != null) c.subscribe(NS + seasonPrefix(id) + '#', { qos: 1 }); });
+    seasonView = id == null ? null : { id, recs: {} };
+  }
+
   /* ---------- 닉네임별 누적 코인 (중계 서버에 보관) ---------- */
   const NEW_COINS = 2000; // 처음 만든 닉네임의 기본 누적 코인
   const coins = {};      // key -> {name, coins, hands, wins}
@@ -327,7 +379,7 @@
   function coinKey(name) {
     return Array.from(new TextEncoder().encode(String(name).trim())).map(b => b.toString(16).padStart(2, '0')).join('');
   }
-  const coinTopic = key => NS + '_coins2/' + key;
+  const coinTopic = key => NS + seasonPrefix(season.cur) + key;
   function watchCoin(name) {
     if (!name) return;
     const key = coinKey(name);
@@ -923,8 +975,7 @@
         }
       }
       if (result.rev === w.pid) {
-        row.appendChild(D(tauntEl(result, w), t + 0.15));
-        t += 0.5;
+        row.appendChild(D(h('div', { class: 'rev-note sm', text: '패 공개' }), t));
       }
       row.appendChild(D(amt, t));
       countUp(amt, w.amount, t, slow ? 0.8 : 0.4);
@@ -967,23 +1018,27 @@
   }
 
   /* ---------- 패 공개 조롱 멘트 + 캐릭터 ---------- */
-  // 모든 사람 화면 가운데에 크게: 공개한 카드 + 캐릭터 + 멘트
-  function revealPop(result) {
-    const w = result.winners.find(x => x.pid === result.rev);
-    const rv = (result.shown || []).find(x => x.pid === result.rev);
-    if (!w || !rv) return;
+  // 자리 말풍선: 채팅과 조롱 멘트를 그 사람 자리 옆에 띄운다 (자리가 없으면 테이블 위쪽)
+  function seatBubble(pid, kids, ms, cls) {
     const fx = $('fx');
-    fx.querySelectorAll('.reveal-pop').forEach(x => x.remove());
-    const cs = rv.cards.concat(rv.ups || []);
-    const el = h('div', { class: 'reveal-pop' },
-      h('div', { class: 'rp-title', text: `${w.name} 님이 패를 공개!` }),
-      h('div', { class: 'rp-cards n' + cs.length }, cs.map(c => cardEl(c))),
-      tauntEl(result, w));
+    const pos = seatXY[pid] && S && E.player(S, pid) ? seatXY[pid] : { x: 50, y: 4 };
+    [...fx.querySelectorAll('.sbub')].forEach(x => { if (x.dataset.pid === String(pid)) x.remove(); });
+    const below = pos.y < 38;
+    const al = pos.x < 30 ? 'l' : pos.x > 70 ? 'r' : 'c';
+    const el = h('div', { class: `sbub ${below ? 'below' : 'above'} al-${al} ${cls || ''}`, style: `left:${pos.x}%;top:${pos.y}%` }, h('div', { class: 'sbub-in' }, kids));
+    el.dataset.pid = String(pid);
     fx.appendChild(el);
-    buzz([60, 40, 60]);
-    setTimeout(() => el.remove(), 4200);
+    setTimeout(() => el.remove(), ms || 4000);
   }
-
+  // 패를 공개하면 승자 자리에 캐릭터 + 조롱 멘트 말풍선
+  function tauntBubble(result) {
+    const w = result.winners.find(x => x.pid === result.rev);
+    if (!w) return;
+    const t = tauntParts(result, w);
+    const ch = h('div', { class: 'mascot' }); ch.innerHTML = mascotSvg(t.mood);
+    seatBubble(w.pid, [ch, h('span', { text: t.line })], 5200, 'taunt');
+    buzz([60, 40, 60]);
+  }
   const TAUNTS = {
     bluff: ['뻥카였지롱~ 🤭', '아무것도 없었는데… 속았지?', '이 패로 이겼네? 연기대상 감이지!', '블러핑 성공! 표정 관리 힘들었어~', '빈손으로 다 가져갑니다~'],
     strong: ['따라왔으면 큰일 났을걸?', '진짜 있었다니까~ 😎', '접길 잘했어, 인정!', '이건 못 이기지~ 미안!', '좋은 패는 숨길 수가 없네~'],
@@ -991,17 +1046,11 @@
   };
   // 모든 화면에서 같은 멘트·표정이 나오도록 핸드 번호와 이름으로 고름
   function tauntSeed(result, w) { let x = result.handNo * 131 + (result.time % 9973); for (const ch of String(w.pid)) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return x; }
-  function tauntEl(result, w) {
+  function tauntParts(result, w) {
     const seed = tauntSeed(result, w);
     const cat = w.hand ? w.hand.cat : null;
     const pool = (cat === 0 ? TAUNTS.bluff : cat != null && cat >= 2 ? TAUNTS.strong : []).concat(TAUNTS.any);
-    const line = pool[seed % pool.length];
-    const wrap = h('div', { class: 'taunt' });
-    const ch = h('div', { class: 'mascot' });
-    ch.innerHTML = mascotSvg(cat === 0 ? 2 : (seed >> 3) % 3);
-    wrap.appendChild(ch);
-    wrap.appendChild(h('div', { class: 'say' }, h('small', { text: w.name }), h('span', { text: line })));
-    return wrap;
+    return { line: pool[seed % pool.length], mood: cat === 0 ? 2 : (seed >> 3) % 3 };
   }
   // 직접 그린 캐릭터 "칩돌이": 포커 칩 얼굴. 표정 0 선글라스, 1 윙크 메롱, 2 킥킥 웃음
   function mascotSvg(mood) {
@@ -1240,6 +1289,52 @@
     });
   }
 
+  /* ---------- 채팅 ---------- */
+  const chatLog = [], seenChat = new Set();
+  let lastChatAt = 0, chatUnread = 0;
+  const QUICK = ['👍', '😂', '😭', '😡', '🙏', 'ㅋㅋㅋ', '나이스!', 'GG'];
+  function sendChat(text) {
+    text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!text || !S) return false;
+    const now = Date.now();
+    if (now - lastChatAt < 700) { toast('조금만 천천히 보내주세요'); return false; }
+    lastChatAt = now;
+    const m = { id: uid(), pid: me.pid, name: me.name, text, t: now };
+    if (!publish('c', m)) { toast('연결이 끊겼어요. 다시 연결 중…'); return false; }
+    onChat(m);
+    return true;
+  }
+  function onChat(m) {
+    if (!m || !m.id || typeof m.text !== 'string' || seenChat.has(m.id)) return;
+    seenChat.add(m.id); if (seenChat.size > 400) seenChat.clear();
+    const text = m.text.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!text) return;
+    const seated = S && E.player(S, m.pid);
+    const name = seated ? seated.name : String(m.name || '관전자').slice(0, 12);
+    chatLog.push({ name, text, mine: m.pid === me.pid });
+    if (chatLog.length > 30) chatLog.shift();
+    const big = [...text].length <= 3 && !/[0-9A-Za-z가-힣ㄱ-ㅎ]/.test(text);
+    seatBubble(seated ? m.pid : 'spec', [seated ? null : h('small', { text: name + ' (관전)' }), h('span', { class: big ? 'big' : '', text })], 4200, 'chat');
+    if ($('chatBar').classList.contains('hidden') && m.pid !== me.pid) { chatUnread++; }
+    renderChat();
+  }
+  function renderChat() {
+    const open = !$('chatBar').classList.contains('hidden');
+    if (open) chatUnread = 0;
+    const btn = $('chatBtn');
+    btn.textContent = '💬'; if (chatUnread) btn.appendChild(h('i', { text: chatUnread > 9 ? '9+' : chatUnread }));
+    if (!open) return;
+    const log = $('chatLog'); log.textContent = '';
+    if (!chatLog.length) log.appendChild(h('div', { class: 'none', text: '아직 대화가 없어요' }));
+    chatLog.slice(-8).forEach(c => log.appendChild(h('div', { class: c.mine ? 'mine' : '' }, h('b', { text: c.name }), ' ' + c.text)));
+    log.scrollTop = log.scrollHeight;
+  }
+  $('chatQuick').append(...QUICK.map(q => h('button', { text: q, onclick: () => sendChat(q) })));
+  $('chatBtn').onclick = () => { $('chatBar').classList.toggle('hidden'); renderChat(); if (!$('chatBar').classList.contains('hidden') && window.matchMedia('(pointer: fine)').matches) $('chatInput').focus(); };
+  const submitChat = () => { const i = $('chatInput'); if (sendChat(i.value)) i.value = ''; };
+  $('chatSend').onclick = submitChat;
+  $('chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitChat(); } });
+
   // 봇 설정 창: AI 수준 바꾸기 / 내보내기
   let botSheetPid = null;
   const BOT_DESC = { easy: '대충 보고 자주 따라와요', normal: '승률을 계산해서 쳐요', hard: '더 정확히 계산하고 큰 베팅은 조심해요' };
@@ -1330,8 +1425,9 @@
   /* ---------- 기록 ---------- */
   let histTab = 'hands';
   $('histBtn').onclick = () => { $('histModal').classList.remove('hidden'); renderHistory(); };
-  $('histClose').onclick = () => $('histModal').classList.add('hidden');
-  $('histModal').addEventListener('click', e => { if (e.target === $('histModal')) $('histModal').classList.add('hidden'); });
+  const closeHist = () => { $('histModal').classList.add('hidden'); setSeasonView(null); };
+  $('histClose').onclick = closeHist;
+  $('histModal').addEventListener('click', e => { if (e.target === $('histModal')) closeHist(); });
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
     histTab = t.dataset.tab;
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
@@ -1340,7 +1436,9 @@
 
   function renderHistory() {
     const body = $('histBody'); body.textContent = '';
+    if (histTab !== 'season') setSeasonView(null);
     if (histTab === 'rank') return renderRank(body);
+    if (histTab === 'season') return renderSeason(body);
     if (!history.length) { body.appendChild(h('div', { class: 'empty-note', text: '아직 끝난 핸드가 없어요' })); return; }
     history.forEach(r => {
       const w = r.winners[0] || {};
@@ -1413,7 +1511,7 @@
     const list = [...rows.values()];
     list.forEach(r => { r.wins = history.filter(x => x.winners.some(w => w.pid === r.pid)).length; const sp = r.here && E.player(S, r.pid); r.coins = r.bot ? null : (sp ? walletOf(sp) : coinOf(r.name)); });
     list.sort((a, b) => b.net - a.net);
-    body.appendChild(h('div', { class: 'stat-title', text: '이 방 순위' }));
+    body.appendChild(h('div', { class: 'stat-title', text: `이 방 순위 · ${seasonName(season.cur)}` }));
     body.appendChild(h('table', { class: 'rank-table' },
       h('tr', null, h('th', { text: '#' }), h('th', { text: '이름' }), h('th', { text: '칩' }), h('th', { text: '승' }), h('th', { text: '손익' }), h('th', { text: '누적' }), h('th', { text: '승률' })),
       list.map((r, i) => h('tr', null,
@@ -1423,6 +1521,29 @@
         h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) }),
         h('td', { text: r.bot || winRateOf(r.name) == null ? '-' : winRateOf(r.name) + '%' })))));
     body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 = 닉네임별로 모든 방에서 쌓인 코인, 승률 = 닉네임별로 모든 방에서 이긴 핸드 ÷ 참여한 핸드예요. 누적이 시작 칩보다 많으면 그만큼(최대 2,000) 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
+  }
+  // 시즌 기록: 시즌을 골라 그 시즌의 전체 닉네임 순위를 본다
+  let seasonPick = null;
+  function renderSeason(body) {
+    if (seasonPick == null || !season.list.some(x => x.id === seasonPick)) seasonPick = season.cur;
+    setSeasonView(seasonPick);
+    const sel = h('select', { class: 'season-sel', 'aria-label': '시즌 선택' }, season.list.slice().sort((a, b) => b.id - a.id).map(x =>
+      h('option', { value: x.id, selected: x.id === seasonPick }, x.name + (x.id === season.cur ? ' (진행 중)' : ''))));
+    sel.addEventListener('change', () => { seasonPick = Number(sel.value); renderHistory(); });
+    body.appendChild(h('div', { class: 'season-head' }, h('b', { text: '시즌' }), sel));
+    const info = season.list.find(x => x.id === seasonPick) || {};
+    const d = t => t ? new Date(t).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '';
+    if (info.start || info.end) body.appendChild(h('div', { class: 'stat-note', text: `기간: ${d(info.start) || '처음'} ~ ${info.end ? d(info.end) : '진행 중'}` }));
+    const list = Object.keys(seasonView.recs).map(k => seasonView.recs[k]).sort((a, b) => b.coins - a.coins);
+    if (!list.length) body.appendChild(h('div', { class: 'empty-note', text: '이 시즌에 저장된 기록이 아직 없어요' }));
+    else body.appendChild(h('table', { class: 'rank-table' },
+      h('tr', null, h('th', { text: '#' }), h('th', { text: '닉네임' }), h('th', { text: '누적' }), h('th', { text: '판수' }), h('th', { text: '승' }), h('th', { text: '승률' })),
+      list.map((r, i) => h('tr', null,
+        h('td', { text: i + 1 }), h('td', { text: String(r.name || '?').slice(0, 12) + (r.name === me.name ? ' (나)' : '') }),
+        h('td', { class: 'coin', text: fmt(r.coins) }), h('td', { text: r.hands || 0 }), h('td', { text: r.wins || 0 }),
+        h('td', { text: r.hands > 0 ? Math.round((r.wins || 0) / r.hands * 100) + '%' : '-' })))));
+    body.appendChild(h('div', { class: 'stat-note', text: '모든 방의 기록을 닉네임별로 합친 순위예요. 누적에는 지금 테이블에 들고 있는 칩도 포함돼요. 한 판도 안 친 닉네임은 2,000에서 시작하며 목록에는 첫 판 이후에 나와요.' }));
+    body.appendChild(h('a', { class: 'season-link', href: 'coins.html', target: '_blank', rel: 'noopener', text: '시즌 관리 페이지 열기 (새 시즌 시작)' }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }
