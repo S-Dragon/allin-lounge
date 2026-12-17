@@ -36,7 +36,8 @@
   ];
   var dev = new URLSearchParams(location.search).get('dev');
   if (dev && /^ws:\/\/(localhost|127\.0\.0\.1):\d+$/.test(dev)) BROKERS = [[dev + '/mqtt']];
-  var TOPIC = 'allin-lounge/v1/' + (new URLSearchParams(location.search).get('old') ? '_coins' : '_coins2') + '/';
+  var Q = new URLSearchParams(location.search);
+  var TOPIC = 'allin-lounge/v1/' + (Q.get('probe') ? '_probe' : Q.get('old') ? '_coins' : '_coins2') + '/';
   var recs = {}, up = 0;
   function fmt(t) {
     if (!t) return '-';
@@ -64,7 +65,7 @@
     try { c = mqtt.connect(b[0], { username: b[1], password: b[2], clientId: 'alc_' + Math.random().toString(16).slice(2, 10), keepalive: 30, reconnectPeriod: 4000, connectTimeout: 10000, clean: true }); } catch (e) { return; }
     c.on('connect', function () { up++; draw(); c.subscribe(TOPIC + '#', { qos: 1 }); });
     c.on('close', function () { if (up > 0 && c._wasUp) { up--; c._wasUp = false; draw(); } });
-    c.on('connect', function () { c._wasUp = true; });
+    c.on('connect', function () { c._wasUp = true; if (Q.get('probe') === 'w') c.publish(TOPIC + '70', JSON.stringify({ name: '점검', coins: 1, hands: 0, wins: 0, updated: Date.now() }), { qos: 1, retain: true }); });
     c.on('error', function () {});
     c.on('message', function (topic, buf) {
       var m; try { m = JSON.parse(buf.toString()); } catch (e) { return; }
