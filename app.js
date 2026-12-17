@@ -14,6 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
+  const APP_V = 31; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -291,7 +292,11 @@
     } else if (S.phase === 'result' && S.result && S.result.rev && !(prev && prev.result && prev.result.rev && prev.result.handNo === S.result.handNo)) {
       local.resultAt = now; // 패를 공개하면 볼 시간을 다시 준다
       mergeHistory([S.result]);
+      // 결과창을 닫았던 사람에게도 다시 보여주고, 테이블 전체에 크게 띄운다
+      if (local.dismissed === S.result.handNo) local.dismissed = -1;
+      if (prev) setTimeout(() => { if (S && S.result && S.result.rev) revealPop(S.result); }, 50);
     }
+    if ((S.appv || 0) > APP_V) needUpdate(S.appv);
     if (pending && (S.turnSeq !== pending.turnSeq || S.turn !== me.pid)) pending = null;
     if (S.turn !== me.pid) raiseOpen = false;
     if (S.turn === me.pid && (!prev || prev.turn !== me.pid || prev.turnSeq !== S.turnSeq)) {
@@ -390,6 +395,7 @@
 
   function commit(before) {
     S.ver += 1; S.leader = me.pid; S.at = Date.now();
+    S.appv = Math.max(S.appv || 0, APP_V);
     publish('s', S, true);
     const next = JSON.parse(JSON.stringify(S));
     if (before) S = before; // 화면 효과가 이전 상태와 비교할 수 있게
@@ -922,7 +928,41 @@
     veil.classList.remove('hidden');
     box.classList.remove('hidden');
   }
+  /* ---------- 새 버전 알림 ---------- */
+  // 같은 방의 누군가가 더 새 버전을 쓰면, 옛 버전 기기는 새 효과가 안 보이므로 새로고침한다
+  let updateShown = false;
+  function reloadFresh(v) {
+    const q = new URLSearchParams(); if (code) q.set('r', code); if (devBroker) q.set('dev', devBroker); q.set('new', v);
+    location.replace(location.pathname + '?' + q.toString());
+  }
+  function needUpdate(v) {
+    let tried = 0; try { tried = Number(sessionStorage.getItem('allin.upd') || 0); } catch (e) {}
+    const mine = S && E.player(S, me.pid);
+    const idle = !mine || !mine.inHand || mine.folded || S.phase === 'waiting' || S.phase === 'result';
+    if (tried < v && idle) { try { sessionStorage.setItem('allin.upd', String(v)); } catch (e) { return; } reloadFresh(v); return; }
+    if (updateShown) return;
+    updateShown = true;
+    document.body.appendChild(h('button', { class: 'update-bar', text: '새 버전이 나왔어요 · 눌러서 새로고침', onclick: () => reloadFresh(v) }));
+  }
+
   /* ---------- 패 공개 조롱 멘트 + 캐릭터 ---------- */
+  // 모든 사람 화면 가운데에 크게: 공개한 카드 + 캐릭터 + 멘트
+  function revealPop(result) {
+    const w = result.winners.find(x => x.pid === result.rev);
+    const rv = (result.shown || []).find(x => x.pid === result.rev);
+    if (!w || !rv) return;
+    const fx = $('fx');
+    fx.querySelectorAll('.reveal-pop').forEach(x => x.remove());
+    const cs = rv.cards.concat(rv.ups || []);
+    const el = h('div', { class: 'reveal-pop' },
+      h('div', { class: 'rp-title', text: `${w.name} 님이 패를 공개!` }),
+      h('div', { class: 'rp-cards n' + cs.length }, cs.map(c => cardEl(c))),
+      tauntEl(result, w));
+    fx.appendChild(el);
+    buzz([60, 40, 60]);
+    setTimeout(() => el.remove(), 4200);
+  }
+
   const TAUNTS = {
     bluff: ['뻥카였지롱~ 🤭', '아무것도 없었는데… 속았지?', '이 패로 이겼네? 연기대상 감이지!', '블러핑 성공! 표정 관리 힘들었어~', '빈손으로 다 가져갑니다~'],
     strong: ['따라왔으면 큰일 났을걸?', '진짜 있었다니까~ 😎', '접길 잘했어, 인정!', '이건 못 이기지~ 미안!', '좋은 패는 숨길 수가 없네~'],

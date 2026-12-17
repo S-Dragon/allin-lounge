@@ -392,3 +392,16 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .result .taunt .say::before { content: ''; position: absolute; left: -7px; top: 50%; transform: translateY(-50%); border: 7px solid transparent; border-left: 0; border-right-color: #fff; }
 .result .taunt .say small { display: block; font-size: 10px; font-weight: 700; color: #a56a00; }
 @keyframes mascotBob { from { transform: translateY(2px) rotate(-8deg); } to { transform: translateY(-4px) rotate(8deg); } }
+
+/* ---------- 패 공개: 모두에게 크게 ---------- */
+.reveal-pop { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); width: min(86%, 340px); background: rgba(6,14,24,0.96); border: 2px solid var(--gold); border-radius: 18px; padding: 12px 12px 10px; text-align: center; box-shadow: 0 0 0 4px rgba(242,193,78,0.25), 0 18px 44px rgba(0,0,0,0.7); animation: revealPop 4.2s cubic-bezier(.2,1.3,.3,1) both; }
+.reveal-pop .rp-title { font-size: 15px; font-weight: 900; color: var(--gold); margin-bottom: 8px; }
+.reveal-pop .rp-cards { display: flex; gap: 5px; justify-content: center; --card-w: 46px; }
+.reveal-pop .rp-cards.n5 { --card-w: 40px; gap: 4px; } .reveal-pop .rp-cards.n6, .reveal-pop .rp-cards.n7 { --card-w: 32px; gap: 3px; }
+.reveal-pop .taunt { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; text-align: left; }
+.reveal-pop .taunt .mascot { width: 72px; height: 72px; flex: none; animation: mascotBob .9s ease-in-out infinite alternate; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.5)); }
+.reveal-pop .taunt .say { position: relative; flex: 1; background: #fff; color: #1a1a1a; border-radius: 14px; padding: 8px 11px; font-size: 15px; font-weight: 800; line-height: 1.3; }
+.reveal-pop .taunt .say::before { content: ''; position: absolute; left: -7px; top: 50%; transform: translateY(-50%); border: 7px solid transparent; border-left: 0; border-right-color: #fff; }
+.reveal-pop .taunt .say small { display: block; font-size: 10px; font-weight: 700; color: #a56a00; }
+@keyframes revealPop { 0% { opacity: 0; transform: translate(-50%,-50%) scale(.5); } 8% { opacity: 1; transform: translate(-50%,-50%) scale(1.05); } 13%, 90% { opacity: 1; transform: translate(-50%,-50%) scale(1); } 100% { opacity: 0; transform: translate(-50%,-56%) scale(.96); } }
+.update-bar { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 200; background: var(--gold); color: #2a1a00; font-weight: 800; font-size: 13px; padding: 10px 16px; border-radius: 999px; box-shadow: 0 6px 18px rgba(0,0,0,0.5); white-space: nowrap; }
