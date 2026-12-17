@@ -895,7 +895,10 @@
           t += cs.length * 0.2 + 0.2;
         }
       }
-      if (result.rev === w.pid) row.appendChild(D(h('div', { class: 'rev-note sm', text: '패를 공개했어요' }), t));
+      if (result.rev === w.pid) {
+        row.appendChild(D(tauntEl(result, w), t + 0.15));
+        t += 0.5;
+      }
       row.appendChild(D(amt, t));
       countUp(amt, w.amount, t, slow ? 0.8 : 0.4);
       box.appendChild(row);
@@ -919,6 +922,46 @@
     veil.classList.remove('hidden');
     box.classList.remove('hidden');
   }
+  /* ---------- 패 공개 조롱 멘트 + 캐릭터 ---------- */
+  const TAUNTS = {
+    bluff: ['뻥카였지롱~ 🤭', '아무것도 없었는데… 속았지?', '이 패로 이겼네? 연기대상 감이지!', '블러핑 성공! 표정 관리 힘들었어~', '빈손으로 다 가져갑니다~'],
+    strong: ['따라왔으면 큰일 났을걸?', '진짜 있었다니까~ 😎', '접길 잘했어, 인정!', '이건 못 이기지~ 미안!', '좋은 패는 숨길 수가 없네~'],
+    any: ['이걸 접었어? 고마워~ 😎', '칩 잘 받아갑니다~ 감사!', '쫄았지? 쫄았네~', '수업료 감사합니다 🙏', '다음엔 끝까지 따라와 봐~', '폴드는 현명했어… 아마도?', '오늘 저녁은 내가 쏜다! (칩으로)']
+  };
+  // 모든 화면에서 같은 멘트·표정이 나오도록 핸드 번호와 이름으로 고름
+  function tauntSeed(result, w) { let x = result.handNo * 131 + (result.time % 9973); for (const ch of String(w.pid)) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return x; }
+  function tauntEl(result, w) {
+    const seed = tauntSeed(result, w);
+    const cat = w.hand ? w.hand.cat : null;
+    const pool = (cat === 0 ? TAUNTS.bluff : cat != null && cat >= 2 ? TAUNTS.strong : []).concat(TAUNTS.any);
+    const line = pool[seed % pool.length];
+    const wrap = h('div', { class: 'taunt' });
+    const ch = h('div', { class: 'mascot' });
+    ch.innerHTML = mascotSvg(cat === 0 ? 2 : (seed >> 3) % 3);
+    wrap.appendChild(ch);
+    wrap.appendChild(h('div', { class: 'say' }, h('small', { text: w.name }), h('span', { text: line })));
+    return wrap;
+  }
+  // 직접 그린 캐릭터 "칩돌이": 포커 칩 얼굴. 표정 0 선글라스, 1 윙크 메롱, 2 킥킥 웃음
+  function mascotSvg(mood) {
+    const eyes = mood === 0
+      ? '<rect x="22" y="38" width="24" height="13" rx="5" fill="#111"/><rect x="54" y="38" width="24" height="13" rx="5" fill="#111"/><rect x="44" y="41" width="12" height="3" fill="#111"/><rect x="25" y="40" width="7" height="3" rx="1.5" fill="#fff" opacity=".7"/><rect x="57" y="40" width="7" height="3" rx="1.5" fill="#fff" opacity=".7"/>'
+      : mood === 1
+        ? '<circle cx="35" cy="44" r="5.5" fill="#111"/><circle cx="37" cy="42" r="1.8" fill="#fff"/><path d="M57 45 q8 -8 16 0" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round"/>'
+        : '<path d="M27 46 q8 -9 16 0" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round"/><path d="M57 46 q8 -9 16 0" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round"/>';
+    const mouth = mood === 0
+      ? '<path d="M36 64 q16 10 30 -4" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round"/>'
+      : mood === 1
+        ? '<path d="M34 60 q16 14 32 0 z" fill="#111"/><path d="M46 66 q6 12 12 0 z" fill="#ff6b81"/>'
+        : '<path d="M32 58 q18 20 36 0 z" fill="#111"/><path d="M38 60 h24 v4 h-24 z" fill="#fff"/>';
+    return '<svg viewBox="0 0 100 100" width="100%" height="100%" aria-hidden="true">' +
+      '<circle cx="50" cy="50" r="46" fill="#e0475b" stroke="#fff" stroke-width="4"/>' +
+      [0, 45, 90, 135, 180, 225, 270, 315].map(a => `<rect x="46" y="4" width="8" height="12" rx="2" fill="#fff" transform="rotate(${a} 50 50)"/>`).join('') +
+      '<circle cx="50" cy="50" r="33" fill="#ffd66b" stroke="#b8860b" stroke-width="2"/>' +
+      '<circle cx="27" cy="57" r="5" fill="#ff9aa8" opacity=".8"/><circle cx="73" cy="57" r="5" fill="#ff9aa8" opacity=".8"/>' +
+      eyes + mouth + '</svg>';
+  }
+
   function countUp(el, target, delaySec, durSec) {
     const start = performance.now() + delaySec * 1000;
     const step = now => {

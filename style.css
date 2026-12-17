@@ -384,3 +384,11 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .act-stamp.raise { --glow: rgba(242,193,78,0.95); --edge: #a56a00; } .act-stamp.raise b { font-size: 40px; }
 .act-stamp.etc { --glow: rgba(158,203,255,0.9); --edge: #2b5f9e; } .act-stamp.etc b { font-size: 28px; }
 @keyframes actIn { 0% { opacity: 0; transform: translate(-50%,-50%) scale(2.2); } 16% { opacity: 1; transform: translate(-50%,-50%) scale(.94); } 26%, 72% { opacity: 1; transform: translate(-50%,-50%) scale(1); } 100% { opacity: 0; transform: translate(-50%,-70%) scale(1.05); } }
+
+/* ---------- 패 공개 조롱 멘트 + 캐릭터 ---------- */
+.result .taunt { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; text-align: left; }
+.result .taunt .mascot { width: 58px; height: 58px; flex: none; animation: mascotBob .9s ease-in-out infinite alternate; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.5)); }
+.result .taunt .say { position: relative; flex: 1; background: #fff; color: #1a1a1a; border-radius: 14px; padding: 7px 10px; font-size: 14px; font-weight: 800; line-height: 1.3; box-shadow: 0 3px 8px rgba(0,0,0,0.35); }
+.result .taunt .say::before { content: ''; position: absolute; left: -7px; top: 50%; transform: translateY(-50%); border: 7px solid transparent; border-left: 0; border-right-color: #fff; }
+.result .taunt .say small { display: block; font-size: 10px; font-weight: 700; color: #a56a00; }
+@keyframes mascotBob { from { transform: translateY(2px) rotate(-8deg); } to { transform: translateY(-4px) rotate(8deg); } }
