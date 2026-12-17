@@ -69,6 +69,7 @@
   let connectedAt = 0, createdByMe = false, lastPingSent = 0;
   const local = { turnSeq: -1, turnAt: 0, stateAt: 0, resultHand: -1, resultAt: 0, lastBubble: {}, dismissed: -1 };
   let raiseOpen = false, raiseVal = 0;
+  const pickSel = new Set(); let pickKey = ''; // 드로우 교환·세븐포커 오픈 카드 선택
   let pending = null;
 
   /* ---------- 로비 ---------- */
@@ -97,7 +98,7 @@
   $('createBtn').onclick = () => {
     if (!needNick()) return;
     const [sb, bb] = $('optBlind').value.split('/').map(Number);
-    const settings = { sb, bb, stack: Number($('optStack').value), turnSecs: Number($('optTurn').value) };
+    const settings = { sb, bb, stack: Number($('optStack').value), turnSecs: Number($('optTurn').value), game: E.GAMES[$('optGame').value] ? $('optGame').value : 'holdem' };
     enterRoom(genCode(), settings);
   };
 
@@ -272,12 +273,17 @@
     S.players.forEach(p => { if (!p.bot) watchCoin(p.name); });
     // 내 카드는 이 폰에 따로 기억 (폴드해도 기록에서 볼 수 있게)
     const meP = E.player(S, me.pid);
-    if (meP && meP.inHand && S.handNo && !myHoles[S.handNo]) {
-      const hc = E.getHole(S, me.pid);
-      if (hc.length === 2) { myHoles[S.handNo] = hc; const ks = Object.keys(myHoles).map(Number).sort((a, b) => b - a); ks.slice(100).forEach(k => delete myHoles[k]); store.set('myholes.' + code, myHoles); }
+    if (meP && meP.inHand && S.handNo) {
+      const hc = E.getHole(S, me.pid).concat((S.ups && S.ups[me.pid]) || []);
+      if (hc.length && (myHoles[S.handNo] || []).join() !== hc.join()) { myHoles[S.handNo] = hc; const ks = Object.keys(myHoles).map(Number).sort((a, b) => b - a); ks.slice(100).forEach(k => delete myHoles[k]); store.set('myholes.' + code, myHoles); }
     }
     const now = Date.now();
     local.stateAt = now;
+    if (S.phase === 'open' && (!prev || prev.phase !== 'open' || prev.handNo !== S.handNo)) local.openAt = now;
+    if (prev && prev.settings && prev.settings.game !== S.settings.game && E.GAMES[S.settings.game]) {
+      const playing = S.phase !== 'waiting' && S.phase !== 'result';
+      toast(playing ? `다음 핸드부터 ${E.GAMES[S.settings.game]}로 바뀌어요` : `게임: ${E.GAMES[S.settings.game]}`, 2600);
+    }
     if (S.turnSeq !== local.turnSeq) { local.turnSeq = S.turnSeq; local.turnAt = now; local.botDelay = 900 + Math.random() * 1600; }
     if (S.phase === 'result' && S.result && local.resultHand !== S.result.handNo) {
       local.resultHand = S.result.handNo; local.resultAt = now;
@@ -459,6 +465,21 @@
           if (s.phase !== 'waiting' && s.phase !== 'result') return false;
           if (!canPlay(s)) { err = '칩이 있는 참가자가 2명 이상 필요해요 (봇을 추가해 보세요)'; return false; }
           E.startHand(s); break;
+        case 'setgame':
+          if (!pl) { err = '자리에 앉은 사람만 게임을 바꿀 수 있어요'; return false; }
+          if (!E.GAMES[a.game] || s.settings.game === a.game) return false;
+          s.settings.game = a.game; break;
+        case 'draw': {
+          if (a.turnSeq !== s.turnSeq) return false;
+          const r = E.applyDraw(s, a.pid, a.idx);
+          if (!r.ok) { err = r.err; return false; }
+          break;
+        }
+        case 'open': {
+          const r = E.applyOpen(s, a.pid, a.i);
+          if (!r.ok) return false;
+          break;
+        }
         case 'fold': case 'check': case 'call': case 'raise': case 'allin': {
           if (a.turnSeq !== s.turnSeq) return false;
           const r = E.applyAction(s, a.pid, a);
@@ -476,7 +497,7 @@
   function sendAction(a) {
     if (!S) return;
     a.pid = me.pid; a.id = uid();
-    if (['fold', 'check', 'call', 'raise', 'allin'].includes(a.type)) {
+    if (['fold', 'check', 'call', 'raise', 'allin', 'draw'].includes(a.type)) {
       a.turnSeq = S.turnSeq;
       pending = { turnSeq: S.turnSeq, a, at: Date.now(), tries: 1 };
     }
@@ -502,10 +523,16 @@
     const gone = S.players.filter(p => !p.bot && p.away && now - (p.awayAt || now) > REMOVE_AWAY_MS &&
       (!p.inHand || p.folded || S.phase === 'waiting' || S.phase === 'result') && S.turn !== p.pid);
     if (gone.length) work(s => { gone.forEach(g => { if (E.player(s, g.pid)) E.removePlayer(s, g.pid); }); });
-    const betting = ['preflop', 'flop', 'turn', 'river'].includes(S.phase);
+    const betting = E.isBetting(S);
     if (betting && S.runout) {
       if (now - local.stateAt > RUNOUT_MS) work(s => { E.runoutStep(s); });
-    } else if (betting && S.turn) {
+    } else if (S.phase === 'open') {
+      // 세븐포커 오픈 카드: 봇은 바로, 사람은 시간 안에 못 고르면 자동으로 골라줌
+      const el = now - (local.openAt || now);
+      const limit = (S.settings.turnSecs > 0 ? S.settings.turnSecs : 60) * 1000 + 800;
+      const due = p => p.bot ? el > 1200 : ((p.away && el > AWAY_TURN_MS) || (p.sitOut && el > 1500) || el > limit);
+      if (S.players.some(p => p.inHand && !p.folded && !p.opened && due(p))) work(s => { if (s.phase !== 'open') return false; if (!E.autoOpen(s, due)) return false; });
+    } else if ((betting || S.phase === 'draw') && S.turn) {
       const tp = E.player(S, S.turn);
       const elapsed = now - local.turnAt;
       const limit = S.settings.turnSecs > 0 ? S.settings.turnSecs * 1000 + 800 : Infinity;
@@ -516,7 +543,7 @@
           work(s => {
             if (s.turnSeq !== seq) return false;
             const a = Bot.decide(s, s.turn) || { type: 'fold' };
-            const r = E.applyAction(s, s.turn, a);
+            const r = a.type === 'draw' ? E.applyDraw(s, s.turn, a.idx) : E.applyAction(s, s.turn, a);
             if (!r.ok) E.autoAct(s, s.turn);
           });
         }
@@ -559,6 +586,7 @@
     const result = S.phase === 'result' ? S.result : null;
     const winnerPids = new Set(result ? result.winners.map(w => w.pid) : []);
     const shown = S.shown || {};
+    const game = E.gameOf(S);
 
     // 좌석
     const seatsEl = $('seats'); seatsEl.textContent = '';
@@ -587,26 +615,38 @@
       let cards = null;
       const inPlay = p.inHand && S.phase !== 'waiting';
       if (inPlay && !(p.folded && !shown[p.pid])) {
-        let cs;
-        if (shown[p.pid]) cs = shown[p.pid];
-        else if (isMe) cs = E.getHole(S, me.pid);
-        else cs = [null, null];
+        const ups = (S.ups && S.ups[p.pid]) || [];
         const best = result ? (result.winners.find(w => w.pid === p.pid) || {}).hand : null;
-        cards = h('div', { class: 'cards' }, cs.map(c => cardEl(c, best && c && best.cards.includes(c) ? 'hl' : '')));
+        const mk = (c, extra) => cardEl(c, (best && c && best.cards.includes(c) ? 'hl ' : '') + (extra || ''));
+        let els;
+        if (shown[p.pid]) els = shown[p.pid].map(c => mk(c)).concat(ups.map(c => mk(c, 'up')));
+        else if (game === 'seven') {
+          // 뒤집힌 카드는 장수만, 오픈 카드는 그대로 보여줌
+          const nDown = E.getHole(S, p.pid).length;
+          const stub = h('div', { class: 'card back stub' }, h('span', { class: 'cnt', text: '×' + nDown }));
+          els = [stub].concat(ups.map(c => mk(c, 'up')));
+        }
+        else if (isMe) els = E.getHole(S, me.pid).map(c => mk(c));
+        else els = (game === 'draw' ? [null, null, null, null, null] : [null, null]).map(c => mk(c));
+        cards = h('div', { class: 'cards n' + els.length + (game === 'seven' && !shown[p.pid] ? ' stud' : '') }, els);
       }
       let tag = null;
       if (winnerPids.has(p.pid)) tag = h('span', { class: 'tag win', text: '+' + fmt(result.winners.find(w => w.pid === p.pid).amount) });
       else if (p.inHand && p.allin && S.phase !== 'waiting') tag = h('span', { class: 'tag allin', text: '올인' });
       else if (p.inHand && p.folded && S.phase !== 'waiting') tag = h('span', { class: 'tag', text: '폴드' });
+      else if (S.phase === 'open' && p.inHand && !p.opened) tag = h('span', { class: 'tag act', text: '고르는 중' });
       else if (p.away) tag = h('span', { class: 'tag kick', text: mine ? '끊김 · 내보내기' : '연결 끊김' });
       else if (p.sitOut) tag = h('span', { class: 'tag', text: '자리 비움' });
       else if (p.stack === 0 && !p.inHand) tag = h('span', { class: 'tag', text: '칩 없음' });
       let timer = null;
       if (S.turn === p.pid && S.settings.turnSecs > 0) timer = h('div', { class: 'timer' }, h('i', { 'data-timer': '1' }));
       let handName = null;
-      if (shown[p.pid] && S.board.length >= 3) {
-        const b = E.best5(shown[p.pid].concat(S.board));
+      if (shown[p.pid]) {
+        const all = E.allCards(S, p.pid, shown[p.pid]);
+        const b = all.length >= 5 ? E.best5(all) : null;
         if (b) handName = h('div', { class: 'hand-name', text: b.name.replace(/ \(.*\)/, '') });
+      } else if (game === 'draw' && p.inHand && !p.folded && p.drew != null && (S.phase === 'draw' || S.phase === 'bet2')) {
+        handName = h('div', { class: 'hand-name drew', text: p.drew ? `${p.drew}장 교환` : '스테이' });
       }
       let bubble = null;
       if (S.lastAction && S.lastAction.pid === p.pid && S.phase !== 'result' && (!prev || !prev.lastAction || prev.lastAction.seq !== S.lastAction.seq)) {
@@ -639,7 +679,8 @@
     const prevBoard = prev && prev.handNo === S.handNo ? prev.board.length : 0;
     const best = result && result.winners[0] && result.winners[0].hand ? result.winners[0].hand.cards : null;
     if (S.phase !== 'waiting') {
-      for (let i = 0; i < 5; i++) {
+      const slots = game === 'holdem' ? 5 : S.board.length;
+      for (let i = 0; i < slots; i++) {
         const c = S.board[i];
         let cls = i >= prevBoard && c ? 'deal' : '';
         if (best && c) cls += best.includes(c) ? ' hl' : ' dim';
@@ -649,13 +690,19 @@
     const pot = E.potTotal(S) - S.players.reduce((a, p) => a + p.bet, 0);
     const total = E.potTotal(S);
     $('pot').textContent = S.phase === 'waiting' || S.phase === 'result' ? '' : (total ? `팟 ${fmt(total)}` : '') + (pot && pot !== total ? `` : '');
-    $('phaseLbl').textContent = ({ waiting: '대기 중', preflop: `#${S.handNo} 프리플랍`, flop: `#${S.handNo} 플랍`, turn: `#${S.handNo} 턴`, river: `#${S.handNo} 리버`, result: `#${S.handNo} 결과` })[S.phase] + ` · 블라인드 ${fmt(S.settings.sb)}/${fmt(S.settings.bb)}`;
+    const setGame = E.GAMES[S.settings.game] ? S.settings.game : 'holdem';
+    const shownGame = S.phase === 'waiting' ? setGame : game;
+    $('phaseLbl').textContent = E.GAMES[shownGame] + ' · ' + (S.phase === 'waiting' ? '대기 중' : `#${S.handNo} ${E.phaseName(S)}`) +
+      (shownGame === 'seven' ? ` · 앤티 ${fmt(S.settings.sb)} · 벳 ${fmt(S.settings.bb)}` : ` · 블라인드 ${fmt(S.settings.sb)}/${fmt(S.settings.bb)}`) +
+      (S.phase !== 'waiting' && setGame !== game ? ` · 다음: ${E.GAMES[setGame]}` : '');
 
     // 가운데 메시지
     const cm = $('centerMsg'); cm.textContent = '';
     if (S.phase === 'waiting') {
       const n = S.players.length;
       cm.appendChild(h('div', { text: n < 2 ? `친구를 기다리는 중 (${n}/9)` : `${n}명 참가 중` }));
+      if (mine) cm.appendChild(h('div', { class: 'game-pick' }, Object.keys(E.GAMES).map(g =>
+        h('button', { class: g === setGame ? 'on' : '', text: E.GAMES[g], onclick: () => sendAction({ type: 'setgame', game: g }) }))));
       if (mine && canPlay(S)) cm.appendChild(h('button', { class: 'btn primary', text: S.autoNext ? '곧 시작해요…' : '게임 시작', onclick: () => sendAction({ type: 'start' }) }));
       else if (!mine) cm.appendChild(h('div', { text: '빈 자리를 눌러 앉으세요' }));
       else if (n < 2) {
@@ -663,6 +710,8 @@
         cm.appendChild(h('button', { class: 'btn ghost', style: 'margin-left:6px', text: '🤖 봇 추가', onclick: () => sendAction({ type: 'addbot' }) }));
       }
     } else if (S.runout) cm.textContent = '올인! 카드를 공개합니다';
+    else if (S.phase === 'draw') { const tp = S.turn && E.player(S, S.turn); cm.textContent = tp ? `${tp.pid === me.pid ? '내가' : tp.name + ' 님이'} 카드를 교환할 차례` : '카드 교환'; }
+    else if (S.phase === 'open') cm.textContent = '오픈할 카드 1장을 고르는 중';
 
     renderResult(result);
     renderDock(mine);
@@ -732,7 +781,7 @@
     // 2) 베팅 라운드가 끝나면: 각자 베팅 → 가운데 팟
     if (sameHand) {
       const hadBets = prev.players.filter(p => p.bet > 0);
-      const cleared = hadBets.length && S.players.every(p => !p.bet) && (S.board.length > prev.board.length || S.phase === 'result' || (S.runout && !prev.runout));
+      const cleared = hadBets.length && S.players.every(p => !p.bet) && (S.phase !== prev.phase || (S.runout && !prev.runout));
       if (cleared) {
         hadBets.forEach(p => { if (seatXY[p.pid]) flyChips(betXY(seatXY[p.pid]), POT, Math.max(4, Math.min(8, Math.round(p.bet / S.settings.bb) + 3)), 0, p.bet >= S.settings.bb * 10, 1000); });
         const pot = $('pot'); pot.classList.remove('bump'); void pot.offsetWidth; pot.classList.add('bump');
@@ -787,7 +836,7 @@
     const others = result.shown.filter(x => !result.winners.some(w => w.pid === x.pid));
     if (others.length) {
       box.appendChild(D(h('div', { class: 'others sm' }, others.map(o =>
-        h('div', { class: 'orow' }, h('span', { class: 'who', text: o.name }), h('span', { class: 'mini' }, o.cards.map(c => cardEl(c))), h('span', { class: 'hn', text: o.hand ? o.hand.replace(/ \(.*\)/, '') : '' })))), t));
+        h('div', { class: 'orow' }, h('span', { class: 'who', text: o.name }), h('span', { class: 'mini n' + (o.cards.length + (o.ups || []).length) }, o.cards.concat(o.ups || []).map(c => cardEl(c))), h('span', { class: 'hn', text: o.hand ? o.hand.replace(/ \(.*\)/, '') : '' })))), t));
       t += 0.4;
     }
     box.appendChild(D(h('div', { class: 'next sm', text: S.autoNext ? '잠시 후 다음 핸드가 시작돼요' : '' }), t));
@@ -809,15 +858,14 @@
   /* ---------- 족보 확률 ---------- */
   const CATS = ['하이카드', '원페어', '투페어', '트리플', '스트레이트', '플러시', '풀하우스', '포카드', '스트레이트 플러시'];
   let oddsOpen = store.get('odds', false), oddsCache = { key: '', probs: null };
-  // 리버까지 갔을 때 내 최종 족보가 될 확률 (플랍·턴은 전부 계산, 프리플랍은 표본 추정)
-  function handOdds(hole, board) {
-    const key = hole.join('') + '|' + board.join('');
+  // 마지막 카드까지 받았을 때 내 최종 족보가 될 확률 (남은 카드 1~2장은 전부 계산, 그 이상은 표본 추정)
+  function handOdds(cards, need, dead) {
+    const key = cards.join('') + '|' + need + '|' + dead.join('');
     if (oddsCache.key === key) return oddsCache.probs;
-    const used = new Set(hole.concat(board));
+    const used = new Set(cards.concat(dead));
     const deck = E.newDeck().filter(c => !used.has(c));
     const cnt = new Array(9).fill(0); let n = 0;
-    const tally = extra => { cnt[E.best5(hole.concat(board, extra)).score[0]]++; n++; };
-    const need = 5 - board.length;
+    const tally = extra => { cnt[E.best5(cards.concat(extra)).score[0]]++; n++; };
     if (need <= 0) tally([]);
     else if (need === 1) deck.forEach(c => tally([c]));
     else if (need === 2) { for (let i = 0; i < deck.length; i++) for (let j = i + 1; j < deck.length; j++) tally([deck[i], deck[j]]); }
@@ -830,15 +878,19 @@
     oddsCache = { key, probs: cnt.map(c => c / n) };
     return oddsCache.probs;
   }
-  function renderOdds(hole, folded) {
+  function renderOdds(cards, folded) {
     const panel = $('oddsPanel');
-    if (!oddsOpen || hole.length !== 2 || !S || S.phase === 'waiting' || S.phase === 'result') { panel.classList.add('hidden'); return; }
-    const board = S.board || [];
-    const probs = handOdds(hole, board);
-    const cur = board.length >= 3 ? E.best5(hole.concat(board)).score[0] : (hole[0][0] === hole[1][0] ? 1 : 0);
+    const game = S ? E.gameOf(S) : 'holdem';
+    if (!oddsOpen || cards.length < 2 || !S || game === 'draw' || S.phase === 'waiting' || S.phase === 'result') { panel.classList.add('hidden'); return; }
+    const need = Math.max(0, 7 - cards.length);
+    // 세븐포커: 다른 사람의 오픈 카드는 내가 받을 수 없는 카드
+    const dead = [];
+    if (game === 'seven') Object.keys(S.ups || {}).forEach(pid => { if (pid !== me.pid) dead.push(...S.ups[pid]); });
+    const probs = handOdds(cards, need, dead);
+    const cur = cards.length >= 5 ? E.best5(cards).score[0] : E.partScore(cards)[0];
     panel.textContent = '';
     panel.appendChild(h('div', { class: 'odds-head' },
-      h('b', { text: board.length >= 5 ? '최종 족보' : '리버까지 내 족보 확률' }),
+      h('b', { text: need === 0 ? '최종 족보' : (game === 'seven' ? '7장까지 내 족보 확률' : '리버까지 내 족보 확률') }),
       h('button', { text: '✕', 'aria-label': '닫기', onclick: () => { oddsOpen = false; store.set('odds', false); renderDock(E.player(S, me.pid)); } })));
     for (let c = 8; c >= 0; c--) {
       const p = probs[c];
@@ -850,7 +902,7 @@
         h('span', { class: 'bar' }, h('i', { style: `width:${Math.max(2, pct).toFixed(1)}%` })),
         h('span', { class: 'pc', text: txt })));
     }
-    panel.appendChild(h('div', { class: 'odds-note', text: (board.length === 0 ? '프리플랍은 추정값이에요. ' : '') + (folded ? '폴드한 패 기준이에요.' : '노란 줄이 지금 내 족보예요.') }));
+    panel.appendChild(h('div', { class: 'odds-note', text: (need >= 3 ? '남은 카드가 많아 추정값이에요. ' : '') + (folded ? '폴드한 패 기준이에요.' : '노란 줄이 지금 내 족보예요.') }));
     panel.classList.remove('hidden');
   }
 
@@ -864,18 +916,54 @@
       acts.appendChild(h('div', { class: 'msg', text: S.players.length >= E.MAX_SEATS ? '자리가 꽉 찼어요. 관전 중이에요' : '빈 자리를 눌러 게임에 참여하세요' }));
       return;
     }
-    const hole = mine.inHand && S.phase !== 'waiting' ? (S.shown[me.pid] || E.getHole(S, me.pid)) : [];
-    if (hole.length) info.appendChild(h('div', { class: 'mycards' }, hole.map(c => cardEl(c, mine.folded ? 'dim' : ''))));
+    const game = E.gameOf(S);
+    const inPlay = mine.inHand && S.phase !== 'waiting';
+    const hole = inPlay ? (S.shown[me.pid] || E.getHole(S, me.pid)) : [];
+    const myUps = inPlay ? ((S.ups && S.ups[me.pid]) || []) : [];
+    const all = hole.concat(myUps, inPlay ? S.board : []);
+    // 카드 고르기: 드로우 교환(여러 장) / 세븐포커 오픈(1장)
+    const picking = inPlay && !mine.folded && hole.length ? ((S.phase === 'draw' && S.turn === me.pid) ? 'draw' : (S.phase === 'open' && !mine.opened) ? 'open' : null) : null;
+    const pk = picking ? `${S.handNo}:${S.phase}:${S.turnSeq}` : '';
+    if (pk !== pickKey) { pickKey = pk; pickSel.clear(); }
+    if (hole.length) {
+      const els = hole.map((c, i) => {
+        const el = cardEl(c, (mine.folded ? 'dim ' : '') + (picking && pickSel.has(i) ? 'sel' : ''));
+        if (picking) el.addEventListener('click', () => {
+          if (picking === 'open') { const had = pickSel.has(i); pickSel.clear(); if (!had) pickSel.add(i); }
+          else if (pickSel.has(i)) pickSel.delete(i); else pickSel.add(i);
+          renderDock(mine);
+        });
+        return el;
+      }).concat(myUps.map(c => cardEl(c, 'up' + (mine.folded ? ' dim' : ''))));
+      info.appendChild(h('div', { class: 'mycards n' + els.length + (picking ? ' picking' : '') }, els));
+    }
     let hn = null;
-    if (hole.length && S.board.length >= 3) { const b = E.best5(hole.concat(S.board)); if (b) hn = b.name; }
-    else if (hole.length === 2) hn = hole[0][0] === hole[1][0] ? '포켓 페어' : null;
+    if (all.length >= 5) { const b = E.best5(all); if (b) hn = b.name; }
+    else if (game === 'holdem' && hole.length === 2) hn = hole[0][0] === hole[1][0] ? '포켓 페어' : null;
+    else if (all.length >= 2) { const c = E.partScore(all)[0]; hn = c ? CATS[c] : null; }
     info.appendChild(h('div', { class: 'meta' },
       h('b', { text: mine.name }), ` · 칩 ${fmt(mine.stack)}`,
       walletOf(mine) != null ? h('span', { class: 'coin-chip', text: `누적 ${walletOf(mine) > 0 ? '+' : ''}${fmt(walletOf(mine))}` }) : null,
       hn ? h('span', { class: 'hn', text: hn }) : null));
-    if (hole.length === 2) info.appendChild(h('button', { class: 'odds-btn' + (oddsOpen ? ' on' : ''), text: '📊 확률',
+    if (hole.length && game !== 'draw') info.appendChild(h('button', { class: 'odds-btn' + (oddsOpen ? ' on' : ''), text: '📊 확률',
       onclick: () => { oddsOpen = !oddsOpen; store.set('odds', oddsOpen); renderDock(mine); } }));
-    renderOdds(hole, mine.folded);
+    renderOdds(all, mine.folded);
+
+    if (picking) {
+      acts.dataset.sig = '';
+      acts.textContent = '';
+      const n = pickSel.size;
+      if (picking === 'draw') {
+        acts.appendChild(h('button', { class: 'act ' + (n ? 'raise' : 'call'), style: 'grid-column:1/-1',
+          onclick: () => { sendAction({ type: 'draw', idx: [...pickSel] }); } },
+          n ? `${n}장 교환하기` : '교환 없이 스테이', h('small', { text: '바꿀 카드를 위에서 눌러 고르세요 (최대 5장)' })));
+      } else {
+        acts.appendChild(h('button', { class: 'act raise', style: 'grid-column:1/-1', disabled: !n,
+          onclick: () => { if (pickSel.size) sendAction({ type: 'open', i: [...pickSel][0] }); } },
+          n ? '이 카드 오픈하기' : '오픈할 카드 1장을 위에서 누르세요', h('small', { text: '나머지 2장은 나만 봐요' })));
+      }
+      return;
+    }
 
     const L = E.legal(S, me.pid);
     const sig = L ? `${S.turnSeq}|${raiseOpen}` : `${S.phase}|${S.turn}|${mine.stack}|${mine.sitOut}|${mine.folded}`;
@@ -898,6 +986,8 @@
       else if (mine.inHand && mine.folded) msg = '폴드했어요 · 다음 핸드를 기다려요';
       else if (!mine.inHand) msg = '다음 핸드부터 참여해요';
       else if (S.runout) msg = '카드 공개 중';
+      else if (S.phase === 'open') msg = '다른 사람이 오픈 카드를 고르는 중';
+      else if (S.phase === 'draw' && tp) msg = `${tp.name} 님이 카드 교환 중`;
       else if (tp) msg = `${tp.name} 님 차례`;
       else msg = '';
       acts.appendChild(h('div', { class: 'msg', text: msg }));
@@ -957,6 +1047,11 @@
     m.querySelector('[data-act=leave]').disabled = !mine;
     m.querySelector('[data-act=addbot]').disabled = !mine || S.players.length >= E.MAX_SEATS;
     m.querySelector('[data-act=kickbot]').disabled = !S.players.some(p => p.bot);
+    m.querySelectorAll('[data-act=game]').forEach(b => {
+      const on = b.dataset.game === (E.GAMES[S.settings.game] ? S.settings.game : 'holdem');
+      b.textContent = (on ? '✓ ' : '　') + E.GAMES[b.dataset.game];
+      b.classList.toggle('on', on); b.disabled = !mine;
+    });
   }
 
   // 타이머 바
@@ -982,6 +1077,7 @@
     if (act === 'rebuy') sendAction({ type: 'rebuy' });
     if (act === 'addbot') sendAction({ type: 'addbot' });
     if (act === 'kickbot') sendAction({ type: 'kickbot' });
+    if (act === 'game') sendAction({ type: 'setgame', game: e.target.dataset.game });
     if (act === 'leave' && mine) { if (confirm('자리에서 일어날까요? 칩은 이 방에 보관돼요.')) sendAction({ type: 'leave' }); }
     if (act === 'rename') {
       const n = (prompt('새 닉네임', me.name) || '').trim();
@@ -1011,7 +1107,7 @@
   }
   async function share() {
     const url = inviteUrl();
-    const text = `올인 라운지 홀덤 테이블에 앉으세요! 방 코드 ${code}`;
+    const text = `올인 라운지 포커 테이블에 앉으세요! 방 코드 ${code}`;
     if (navigator.share) { try { await navigator.share({ title: '올인 라운지', text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(text + ' ' + url); toast('초대 링크를 복사했어요'); }
     catch (e) { prompt('이 링크를 친구에게 보내주세요', url); }
@@ -1039,7 +1135,7 @@
       const row = h('div', { class: 'hrow' },
         h('button', { class: 'hsum', onclick: () => { if (!det.childNodes.length) fillDetail(det, r); det.classList.toggle('hidden'); } },
           h('span', { class: 'no', text: '#' + r.handNo }),
-          h('span', { class: 'txt' }, h('b', { text: `🏆 ${names}` }), h('span', { text: w.hand ? w.hand.name : '상대 모두 폴드' })),
+          h('span', { class: 'txt' }, h('b', { text: `🏆 ${names}` }), h('span', { text: (r.game && r.game !== 'holdem' ? E.GAMES[r.game] + ' · ' : '') + (w.hand ? w.hand.name : '상대 모두 폴드') })),
           h('span', { class: 'pt' }, h('div', { text: `팟 ${fmt(r.pot)}` }), h('div', { text: new Date(r.time).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }))),
         cardStrip(r),
         det);
@@ -1049,9 +1145,10 @@
   // 목록에서 바로 보이는 카드 줄: 승자 패 / 보드 / 내 패
   function handCards(r, pid) {
     const p = (r.players || []).find(x => x.pid === pid);
-    if (p && p.cards) return p.cards;
+    const ups = (p && p.ups) || [];
+    if (p && p.cards) return p.cards.concat(ups);
     if (pid === me.pid && myHoles[r.handNo]) return myHoles[r.handNo];
-    return null;
+    return ups.length ? [null, null].concat(ups) : null;
   }
   function cardStrip(r) {
     const w = r.winners[0] || {};
@@ -1077,12 +1174,12 @@
   }
   function fillDetail(det, r) {
     if (r.board && r.board.length) det.appendChild(h('div', { class: 'boardline' }, r.board.map(c => cardEl(c))));
-    else det.appendChild(h('div', { class: 'stat-note', text: '보드 오픈 전에 끝났어요' }));
+    else if (!r.game || r.game === 'holdem') det.appendChild(h('div', { class: 'stat-note', text: '보드 오픈 전에 끝났어요' }));
     const winSet = new Set(r.winners.map(w => w.pid));
     (r.players || []).slice().sort((a, b) => b.net - a.net).forEach(p => {
       const sh = (r.shown || []).find(x => x.pid === p.pid);
       det.appendChild(h('div', { class: 'prow' },
-        h('span', { class: 'mini' }, (p.cards || (p.pid === me.pid && myHoles[r.handNo])) ? (p.cards || myHoles[r.handNo]).map(c => cardEl(c, p.folded ? 'dim' : '')) : [cardEl(null), cardEl(null)]),
+        h('span', { class: 'mini' }, (handCards(r, p.pid) || [null, null]).map(c => cardEl(c, c && p.folded ? 'dim' : ''))),
         h('span', { class: 'nm' }, (winSet.has(p.pid) ? '🏆 ' : '') + p.name, h('small', { text: sh && sh.hand ? sh.hand : (p.folded ? '폴드' : '') })),
         h('span', { class: p.net > 0 ? 'plus' : p.net < 0 ? 'minus' : '', text: (p.net > 0 ? '+' : '') + fmt(p.net) })));
     });

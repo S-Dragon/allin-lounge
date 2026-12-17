@@ -34,14 +34,72 @@
     return win / iters;
   }
 
+  // 드로우·세븐포커용 승률: 상대의 보이는 카드는 그대로 두고 안 보이는 카드만 무작위로 채움
+  function equityOpen(s, pid, iters) {
+    const total = E.gameOf(s) === 'draw' ? 5 : 7;
+    const mine = E.allCards(s, pid);
+    const opps = s.players.filter(o => o.pid !== pid && o.inHand && !o.folded).slice(0, 4)
+      .map(o => ((s.ups && s.ups[o.pid]) || []).concat(s.board || []));
+    const used = new Set(mine);
+    opps.forEach(o => o.forEach(c => used.add(c)));
+    Object.keys(s.ups || {}).forEach(k => s.ups[k].forEach(c => used.add(c)));
+    const deck = E.newDeck().filter(c => !used.has(c));
+    const need = Math.max(0, total - mine.length) + opps.reduce((a, o) => a + Math.max(0, total - o.length), 0);
+    if (need > deck.length) return 0.5;
+    let win = 0;
+    for (let it = 0; it < iters; it++) {
+      for (let i = 0; i < need; i++) {
+        const j = i + Math.floor(Math.random() * (deck.length - i));
+        const t = deck[i]; deck[i] = deck[j]; deck[j] = t;
+      }
+      let k = 0;
+      const take = n => { const out = deck.slice(k, k + n); k += n; return out; };
+      const my = E.best5(mine.concat(take(Math.max(0, total - mine.length)))).score;
+      let best = 1, ties = 0;
+      for (const o of opps) {
+        const c = E.cmpScore(my, E.best5(o.concat(take(Math.max(0, total - o.length)))).score);
+        if (c < 0) { best = 0; break; }
+        if (c === 0) ties++;
+      }
+      if (best) win += ties ? 1 / (ties + 1) : 1;
+    }
+    return win / iters;
+  }
+
+  // 파이브카드 드로우: 버릴 카드 고르기 (버릴 카드의 위치 목록)
+  function drawPick(hole) {
+    const sc = E.eval5(hole);
+    const vals = hole.map(c => E.RANKS.indexOf(c[0]) + 2);
+    const all = [0, 1, 2, 3, 4];
+    if (sc[0] >= 4) return [];
+    const cnt = {};
+    vals.forEach(v => { cnt[v] = (cnt[v] || 0) + 1; });
+    if (sc[0] >= 1) return all.filter(i => cnt[vals[i]] === 1); // 페어·투페어·트리플: 짝 없는 카드만 교체
+    // 플러시 4장
+    for (const su of E.SUITS) { const same = all.filter(i => hole[i][1] === su); if (same.length === 4) return all.filter(i => hole[i][1] !== su); }
+    // 양방 스트레이트 4장
+    for (let skip = 0; skip < 5; skip++) {
+      const four = vals.filter((_, i) => i !== skip).sort((a, b) => a - b);
+      if (new Set(four).size === 4 && four[3] - four[0] === 3 && four[3] < 14) return [skip];
+    }
+    // 그 외: J 이상 높은 카드 최대 2장만 남김 (없으면 가장 높은 1장)
+    const order = all.slice().sort((a, b) => vals[b] - vals[a]);
+    let keep = order.filter(i => vals[i] >= 11).slice(0, 2);
+    if (!keep.length) keep = [order[0]];
+    return all.filter(i => !keep.includes(i));
+  }
+
   // 봇 한 번의 결정
   function decide(s, pid) {
+    if (s.phase === 'draw') return s.turn === pid ? { type: 'draw', idx: drawPick(E.getHole(s, pid)) } : null;
     const L = E.legal(s, pid);
     if (!L) return null;
     const p = E.player(s, pid);
     const hole = E.getHole(s, pid);
     const opp = s.players.filter(o => o.pid !== pid && o.inHand && !o.folded).length;
-    const eq = equity(hole, s.board, Math.max(1, Math.min(opp, 4)), s.board.length ? 220 : 160);
+    const eq = E.gameOf(s) === 'holdem'
+      ? equity(hole, s.board, Math.max(1, Math.min(opp, 4)), s.board.length ? 220 : 160)
+      : equityOpen(s, pid, 160);
     const pot = L.pot;
     const potOdds = L.toCall > 0 ? L.toCall / (pot + L.toCall) : 0;
     const r = Math.random();
@@ -70,5 +128,5 @@
     return '봇 ' + Math.floor(Math.random() * 100);
   }
 
-  return { decide, equity, pickName };
+  return { decide, equity, equityOpen, drawPick, pickName };
 });

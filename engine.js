@@ -1,4 +1,4 @@
-/* 올인 라운지 - 텍사스 홀덤 엔진 (순수 로직, 브라우저/Node 공용) */
+/* 올인 라운지 - 포커 엔진: 텍사스 홀덤 · 파이브카드 드로우 · 세븐포커 (순수 로직, 브라우저/Node 공용) */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.Engine = factory();
@@ -153,15 +153,45 @@
   function getHole(s, pid) { return reveal(s.holes && s.holes[pid], holeKey(s, pid)); }
   function getDeck(s) { return reveal(s.deck, deckKey(s)); }
   function setDeck(s, d) { s.deck = hide(d, deckKey(s)); }
+  function getMuck(s) { return reveal(s.muck, deckKey(s) + ':m'); }
+  function setMuck(s, d) { s.muck = hide(d, deckKey(s) + ':m'); }
+
+  /* ---------- 게임 종류 ---------- */
+  const GAMES = { holdem: '텍사스 홀덤', draw: '파이브카드 드로우', seven: '세븐포커' };
+  function gameOf(s) { return GAMES[s.game] ? s.game : 'holdem'; }
+  function isBetting(s) { return !['waiting', 'result', 'draw', 'open'].includes(s.phase); }
+  const PHASE_KO = { waiting: '대기 중', result: '결과', preflop: '프리플랍', flop: '플랍', turn: '턴', river: '리버',
+    bet1: '첫 베팅', draw: '카드 교환', bet2: '마지막 베팅', open: '오픈 카드 선택', st3: '3구', st4: '4구', st5: '5구', st6: '6구', st7: '히든' };
+  function phaseName(s) { return PHASE_KO[s.phase] || s.phase; }
+  // 내 패 전체: 손에 든 카드 + 오픈 카드 + 공용 카드
+  function allCards(s, pid, hole) { return (hole || getHole(s, pid)).concat((s.ups && s.ups[pid]) || [], s.board || []); }
+  // 5장 미만(오픈 카드 등)의 세기: 페어/트리플/포카드만 따짐
+  function partScore(cards) {
+    const cnt = {};
+    cards.forEach(c => { const v = rankVal(c); cnt[v] = (cnt[v] || 0) + 1; });
+    const groups = Object.keys(cnt).map(Number).sort((a, b) => cnt[b] - cnt[a] || b - a);
+    const shape = groups.map(g => cnt[g]).join('');
+    const cat = shape[0] === '4' ? 7 : shape[0] === '3' ? 3 : shape.startsWith('22') ? 2 : shape[0] === '2' ? 1 : 0;
+    return [cat, ...groups];
+  }
+  // 세븐포커: 처음 3장 중 오픈할 카드 고르기 (페어는 숨기고, 아니면 가장 낮은 카드를 보여줌)
+  function pickOpen(hole) {
+    const vals = hole.map(rankVal);
+    for (let i = 0; i < hole.length; i++) {
+      const rest = vals.filter((_, j) => j !== i);
+      if (rest.length === 2 && rest[0] === rest[1] && vals[i] !== rest[0]) return i;
+    }
+    return vals.indexOf(Math.min(...vals));
+  }
 
   /* ---------- 상태 ---------- */
   function newState(code, settings) {
     return {
       v: 1, ver: 1, code,
-      settings: Object.assign({ sb: 10, bb: 20, stack: 1000, turnSecs: 30 }, settings || {}),
+      settings: Object.assign({ sb: 10, bb: 20, stack: 1000, turnSecs: 30, game: 'holdem' }, settings || {}),
       players: [], bank: {},
       phase: 'waiting', handNo: 0, dealerSeat: -1,
-      board: [], deck: '', holes: {}, shown: {},
+      game: 'holdem', board: [], deck: '', muck: '', holes: {}, shown: {}, ups: {},
       curBet: 0, minRaise: 0, turn: null, turnSeq: 0,
       lastAction: null, result: null, runout: false, autoNext: false,
       log: []
@@ -214,9 +244,10 @@
   function removePlayer(s, pid) {
     const p = player(s, pid);
     if (!p) return { ok: false, err: '없는 플레이어' };
+    const seat = p.seat;
     if (p.inHand && !p.folded && s.phase !== 'waiting' && s.phase !== 'result') {
       // 핸드 중이면 폴드 처리 후 제거
-      if (s.turn === pid) applyAction(s, pid, { type: 'fold' });
+      if (s.turn === pid && isBetting(s)) applyAction(s, pid, { type: 'fold' });
       else { p.folded = true; checkHandEnd(s); }
     }
     const prevNet = (s.bank[pid] && s.bank[pid].net) || 0;
@@ -228,7 +259,8 @@
       s.deadContrib.push({ pid: p.pid, name: p.name, total: p.total });
     }
     s.players = s.players.filter(x => x.pid !== pid);
-    if (s.turn === pid) advanceTurn(s);
+    if (s.turn === pid) advanceTurn(s, seat);
+    else if (s.phase === 'open') checkOpenDone(s);
     return { ok: true };
   }
 
@@ -238,12 +270,14 @@
     const ps = bySeat(s).filter(eligible);
     if (ps.length < 2) { s.phase = 'waiting'; s.turn = null; return { ok: false, err: '참가자가 2명 이상 필요해요' }; }
     s.handNo += 1;
-    s.result = null; s.board = []; s.holes = {}; s.shown = {}; s.runout = false;
+    s.game = GAMES[s.settings.game] ? s.settings.game : 'holdem';
+    const g = s.game;
+    s.result = null; s.board = []; s.holes = {}; s.shown = {}; s.ups = {}; s.muck = ''; s.runout = false;
     s.deadPot = 0; s.deadContrib = [];
     s.log = [];
     s.players.forEach(p => {
       p.bet = 0; p.total = 0; p.folded = false; p.allin = false; p.acted = false;
-      p.inHand = eligible(p); p.startStack = p.stack;
+      p.inHand = eligible(p); p.startStack = p.stack; p.drew = null; p.opened = false;
     });
     // 딜러 버튼 이동
     const d = nextSeat(s, s.dealerSeat < 0 ? MAX_SEATS - 1 : s.dealerSeat, p => p.inHand);
@@ -254,10 +288,24 @@
     let cur = d;
     for (let i = 0; i < ps.length; i++) { cur = nextSeat(s, cur.seat, p => p.inHand); order.push(cur); }
     const hands = {};
-    order.forEach(p => { hands[p.pid] = [deck.pop()]; });
-    order.forEach(p => { hands[p.pid].push(deck.pop()); });
+    const nCards = g === 'draw' ? 5 : g === 'seven' ? 3 : 2;
+    order.forEach(p => { hands[p.pid] = []; });
+    for (let i = 0; i < nCards; i++) order.forEach(p => { hands[p.pid].push(deck.pop()); });
     Object.keys(hands).forEach(pid => { s.holes[pid] = hide(hands[pid], holeKey(s, pid)); });
     setDeck(s, deck);
+    s.lastAction = null;
+    s.autoNext = true;
+    addLog(s, `#${s.handNo} 핸드 시작 · ${GAMES[g]} · 딜러 ${d.name}`);
+    if (g === 'seven') {
+      // 세븐포커: 모두 앤티를 내고, 3장 중 1장을 골라 오픈한 뒤 베팅 시작
+      ps.forEach(p => postBlind(s, p, s.settings.sb));
+      s.players.forEach(p => { p.bet = 0; });
+      s.sbSeat = -1; s.bbSeat = -1;
+      s.curBet = 0; s.minRaise = s.settings.bb;
+      s.phase = 'open';
+      s.turn = null; s.turnSeq = (s.turnSeq || 0) + 1;
+      return { ok: true };
+    }
     // 블라인드
     let sbP, bbP;
     if (ps.length === 2) { sbP = d; bbP = nextSeat(s, d.seat, p => p.inHand); }
@@ -267,10 +315,7 @@
     s.sbSeat = sbP.seat; s.bbSeat = bbP.seat;
     s.curBet = s.settings.bb;
     s.minRaise = s.settings.bb;
-    s.phase = 'preflop';
-    s.lastAction = null;
-    s.autoNext = true;
-    addLog(s, `#${s.handNo} 핸드 시작 · 딜러 ${d.name}`);
+    s.phase = g === 'draw' ? 'bet1' : 'preflop';
     const first = nextSeat(s, bbP.seat, canAct);
     setTurn(s, first);
     // 모두 올인 등으로 액션할 사람이 없거나 1명뿐이고 콜할 필요가 없으면
@@ -293,7 +338,7 @@
 
   function legal(s, pid) {
     const p = player(s, pid);
-    if (!p || s.turn !== pid || !canAct(p)) return null;
+    if (!p || s.turn !== pid || !canAct(p) || !isBetting(s)) return null;
     const toCall = Math.min(s.curBet - p.bet, p.stack);
     const maxTo = p.bet + p.stack;
     let minTo = s.curBet + s.minRaise;
@@ -375,12 +420,14 @@
     return actors.every(p => p.acted && p.bet === s.curBet);
   }
 
-  function advanceTurn(s) {
+  function advanceTurn(s, fromSeatHint) {
     if (s.phase === 'waiting' || s.phase === 'result' || s.runout) return;
     if (live(s).length <= 1) { checkHandEnd(s); return; }
+    if (s.phase === 'open') { checkOpenDone(s); return; }
+    if (s.phase === 'draw') { advanceDraw(s, fromSeatHint != null ? fromSeatHint : s.dealerSeat); return; }
     if (roundDone(s) || needsNoAction(s) && roundDone(s)) { nextStreet(s); return; }
     const cur = player(s, s.turn);
-    const fromSeat = cur ? cur.seat : s.dealerSeat;
+    const fromSeat = cur ? cur.seat : (fromSeatHint != null ? fromSeatHint : s.dealerSeat);
     const nxt = nextSeat(s, fromSeat, o => canAct(o) && (!o.acted || o.bet < s.curBet));
     if (!nxt) { nextStreet(s); return; }
     setTurn(s, nxt);
@@ -400,44 +447,170 @@
     s.curBet = 0; s.minRaise = s.settings.bb;
   }
 
+  function lastStreet(s) {
+    const g = gameOf(s);
+    if (g === 'draw') return s.phase === 'bet2';
+    if (g === 'seven') return s.phase === 'st7';
+    return s.board.length === 5;
+  }
+
+  // 딜러 왼쪽부터 자리 순서
+  function fromDealer(s, list) {
+    return list.slice().sort((a, b) => ((a.seat - s.dealerSeat + MAX_SEATS - 1) % MAX_SEATS) - ((b.seat - s.dealerSeat + MAX_SEATS - 1) % MAX_SEATS));
+  }
+
   function dealStreet(s) {
     const deck = getDeck(s);
+    if (gameOf(s) === 'seven') {
+      const nxt = { st3: 'st4', st4: 'st5', st5: 'st6', st6: 'st7' }[s.phase];
+      const ls = fromDealer(s, live(s));
+      // 카드가 모자라면 공용 카드 1장을 가운데에 깐다 (6구에서는 마지막 카드용으로 1장은 남겨 둠)
+      const needCards = ls.length + (nxt === 'st6' ? 1 : 0);
+      if (deck.length < needCards) {
+        if (deck.length) s.board.push(deck.pop());
+      } else if (nxt === 'st7') {
+        ls.forEach(p => {
+          const hole = getHole(s, p.pid); hole.push(deck.pop());
+          s.holes[p.pid] = hide(hole, holeKey(s, p.pid));
+          if (s.shown[p.pid]) s.shown[p.pid] = hole;
+        });
+      } else {
+        ls.forEach(p => { (s.ups[p.pid] = s.ups[p.pid] || []).push(deck.pop()); });
+      }
+      s.phase = nxt;
+      setDeck(s, deck);
+      return;
+    }
     if (s.board.length === 0) { deck.pop(); s.board.push(deck.pop(), deck.pop(), deck.pop()); s.phase = 'flop'; }
     else if (s.board.length === 3) { deck.pop(); s.board.push(deck.pop()); s.phase = 'turn'; }
     else if (s.board.length === 4) { deck.pop(); s.board.push(deck.pop()); s.phase = 'river'; }
     setDeck(s, deck);
   }
 
-  function nextStreet(s) {
-    collectBets(s);
-    if (s.board.length === 5) { settle(s, true); return; }
-    if (needsNoAction(s)) { beginRunoutOrNext(s); return; }
-    dealStreet(s);
-    addLog(s, `── ${({ flop: '플랍', turn: '턴', river: '리버' })[s.phase]}: ${s.board.join(' ')}`);
-    if (needsNoAction(s)) { beginRunoutOrNext(s); return; }
-    const first = nextSeat(s, s.dealerSeat, canAct);
-    setTurn(s, first);
+  function streetLog(s) {
+    if (gameOf(s) === 'seven') {
+      if (s.phase === 'st7') return '── 히든: 마지막 카드는 뒤집어서 받았어요' + (s.board.length ? ' (공용 ' + s.board.join(' ') + ')' : '');
+      return `── ${PHASE_KO[s.phase]}: ` + fromDealer(s, live(s)).map(p => `${p.name} ${(s.ups[p.pid] || []).slice(-1).join('')}`).join(' · ');
+    }
+    return `── ${PHASE_KO[s.phase]}: ${s.board.join(' ')}`;
   }
 
-  // 남은 액션이 없으면 카드 공개 후 보드를 차례로 깐다 (리더가 runoutStep 호출)
+  // 세븐포커: 오픈 카드가 가장 센 사람(보스)부터 베팅
+  function boss(s) {
+    const cands = fromDealer(s, s.players.filter(canAct));
+    let best = null, bp = null;
+    cands.forEach(p => {
+      const sc = partScore((s.ups[p.pid] || []));
+      if (!best || cmpScore(sc, best) > 0) { best = sc; bp = p; }
+    });
+    return bp;
+  }
+  function firstActor(s) { return gameOf(s) === 'seven' ? boss(s) : nextSeat(s, s.dealerSeat, canAct); }
+
+  function nextStreet(s) {
+    collectBets(s);
+    if (lastStreet(s)) { settle(s, true); return; }
+    if (gameOf(s) === 'draw') { beginDraw(s); return; }
+    if (needsNoAction(s)) { beginRunoutOrNext(s); return; }
+    dealStreet(s);
+    addLog(s, streetLog(s));
+    if (needsNoAction(s)) { beginRunoutOrNext(s); return; }
+    setTurn(s, firstActor(s));
+  }
+
+  // 남은 액션이 없으면 카드 공개 후 남은 카드를 차례로 깐다 (리더가 runoutStep 호출)
   function beginRunoutOrNext(s) {
     collectBets(s);
     if (live(s).length <= 1) { checkHandEnd(s); return; }
+    if (gameOf(s) === 'draw') {
+      // 드로우는 올인이어도 카드 교환은 하고 나서 공개
+      if (s.phase === 'bet1') beginDraw(s); else settle(s, true);
+      return;
+    }
     s.runout = true;
     s.turn = null; s.turnSeq++;
     live(s).forEach(p => { s.shown[p.pid] = getHole(s, p.pid); });
-    if (s.board.length === 5) settle(s, true);
+    if (lastStreet(s)) settle(s, true);
   }
 
   function runoutStep(s) {
     if (!s.runout || s.phase === 'result') return false;
-    if (s.board.length < 5) {
+    if (!lastStreet(s)) {
       dealStreet(s);
-      addLog(s, `── ${({ flop: '플랍', turn: '턴', river: '리버' })[s.phase]}: ${s.board.join(' ')}`);
+      addLog(s, streetLog(s));
       return true;
     }
     settle(s, true);
     return true;
+  }
+
+  /* ---------- 파이브카드 드로우: 카드 교환 ---------- */
+  function beginDraw(s) {
+    s.phase = 'draw';
+    s.players.forEach(p => { p.drew = null; });
+    addLog(s, '── 카드 교환');
+    advanceDraw(s, s.dealerSeat);
+  }
+  function advanceDraw(s, fromSeat) {
+    const nxt = nextSeat(s, fromSeat, o => o.inHand && !o.folded && o.drew == null);
+    if (nxt) { setTurn(s, nxt); return; }
+    // 모두 교환 끝
+    if (needsNoAction(s)) { settle(s, true); return; }
+    s.phase = 'bet2';
+    setTurn(s, nextSeat(s, s.dealerSeat, canAct));
+  }
+  function applyDraw(s, pid, idx) {
+    const p = player(s, pid);
+    if (!p || s.phase !== 'draw' || s.turn !== pid) return { ok: false, err: '지금은 교환할 수 없어요' };
+    const hole = getHole(s, pid);
+    let deck = getDeck(s), muck = getMuck(s);
+    let pick = [...new Set((Array.isArray(idx) ? idx : []).map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < hole.length))];
+    pick = pick.slice(0, Math.min(5, deck.length + muck.length));
+    const out = pick.map(i => hole[i]);
+    const keep = hole.filter((_, i) => !pick.includes(i));
+    out.forEach(() => {
+      if (!deck.length) { deck = shuffle(muck); muck = []; }
+      keep.push(deck.pop());
+    });
+    muck = muck.concat(out);
+    s.holes[pid] = hide(keep, holeKey(s, pid));
+    setDeck(s, deck); setMuck(s, muck);
+    p.drew = out.length;
+    const text = out.length ? `${out.length}장 교환` : '스테이';
+    s.lastAction = { pid, text, seq: (s.lastAction ? s.lastAction.seq : 0) + 1 };
+    addLog(s, `${p.name}: ${text}`);
+    advanceDraw(s, p.seat);
+    return { ok: true };
+  }
+
+  /* ---------- 세븐포커: 오픈 카드 고르기 ---------- */
+  function applyOpen(s, pid, i) {
+    const p = player(s, pid);
+    if (!p || s.phase !== 'open' || !p.inHand || p.folded || p.opened) return { ok: false, err: '지금은 고를 수 없어요' };
+    const hole = getHole(s, pid);
+    i = Number(i);
+    if (!Number.isInteger(i) || i < 0 || i >= hole.length) i = pickOpen(hole);
+    s.ups[pid] = hole.splice(i, 1);
+    s.holes[pid] = hide(hole, holeKey(s, pid));
+    p.opened = true;
+    checkOpenDone(s);
+    return { ok: true };
+  }
+  function autoOpen(s, pred) {
+    if (s.phase !== 'open') return false;
+    let n = 0;
+    live(s).filter(p => !p.opened && (!pred || pred(p))).forEach(p => { if (s.phase === 'open' && applyOpen(s, p.pid, -1).ok) n++; });
+    return n > 0;
+  }
+  function checkOpenDone(s) {
+    if (s.phase !== 'open') return;
+    const l = live(s);
+    if (l.length <= 1) { checkHandEnd(s); return; }
+    if (!l.every(p => p.opened)) return;
+    s.phase = 'st3';
+    addLog(s, '── 3구: ' + fromDealer(s, l).map(p => `${p.name} ${(s.ups[p.pid] || []).join('')}`).join(' · '));
+    if (needsNoAction(s)) { beginRunoutOrNext(s); return; }
+    setTurn(s, boss(s));
   }
 
   function computePots(s) {
@@ -475,7 +648,7 @@
       l.forEach(p => {
         const hole = getHole(s, p.pid);
         s.shown[p.pid] = hole;
-        evals[p.pid] = best5(hole.concat(s.board));
+        evals[p.pid] = best5(allCards(s, p.pid, hole));
       });
       pots.forEach(pot => {
         const cands = pot.elig.filter(pid => evals[pid]);
@@ -501,15 +674,16 @@
     }).sort((a, b) => b.amount - a.amount);
     const shownList = Object.keys(s.shown).filter(pid => player(s, pid)).map(pid => {
       const p = player(s, pid);
-      const e = evals[pid] || (s.board.length >= 3 ? best5(s.shown[pid].concat(s.board)) : null);
-      return { pid, name: p.name, cards: s.shown[pid], hand: e ? e.name : null, best: e ? e.cards : null };
+      const all = allCards(s, pid, s.shown[pid]);
+      const e = evals[pid] || (all.length >= 5 ? best5(all) : null);
+      return { pid, name: p.name, cards: s.shown[pid], ups: (s.ups[pid] || []).slice(), hand: e ? e.name : null, best: e ? e.cards : null };
     });
     const players = inHandPlayers(s).map(p => ({
       pid: p.pid, name: p.name, seat: p.seat, start: p.startStack, end: p.stack, net: p.stack - p.startStack,
-      folded: p.folded, cards: s.shown[p.pid] || null
+      folded: p.folded, cards: s.shown[p.pid] || null, ups: s.ups[p.pid] ? s.ups[p.pid].slice() : null
     }));
     s.result = {
-      handNo: s.handNo, time: Date.now(), showdown: !!(showdown && l.length > 1),
+      handNo: s.handNo, game: gameOf(s), time: Date.now(), showdown: !!(showdown && l.length > 1),
       board: s.board.slice(), pot: pots.reduce((a, p) => a + p.amount, 0),
       winners, shown: shownList, pots: potInfo.map(pi => ({ amount: pi.amount, winners: pi.winners.map(id => (player(s, id) || {}).name) })),
       players, log: s.log.slice()
@@ -526,6 +700,7 @@
 
   // 시간 초과/자리비움 시 자동 액션
   function autoAct(s, pid) {
+    if (s.phase === 'draw' && s.turn === pid) return applyDraw(s, pid, []);
     const L = legal(s, pid);
     if (!L) return { ok: false };
     return applyAction(s, pid, { type: L.canCheck ? 'check' : 'fold' });
@@ -534,6 +709,7 @@
   return {
     RANKS, SUITS, MAX_SEATS, newDeck, shuffle, eval5, best5, cmpScore, handName,
     newState, addPlayer, removePlayer, startHand, applyAction, legal, autoAct, runoutStep,
-    canStart, eligible, player, bySeat, freeSeats, getHole, potTotal, computePots, hide, reveal, fmt
+    canStart, eligible, player, bySeat, freeSeats, getHole, potTotal, computePots, hide, reveal, fmt,
+    GAMES, gameOf, isBetting, phaseName, allCards, partScore, pickOpen, applyDraw, applyOpen, autoOpen, getDeck
   };
 });

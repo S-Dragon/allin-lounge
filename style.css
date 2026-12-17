@@ -304,3 +304,41 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .result.allin-win.slow, .result.allin-win.quick { animation: resInSlow .7s cubic-bezier(.16,1,.3,1) both, winPulse 1.2s ease-in-out .7s 4 alternate; }
 @keyframes winPulse { to { box-shadow: 0 0 0 3px rgba(255,200,80,0.8), 0 0 70px rgba(255,170,40,0.95), 0 16px 40px rgba(0,0,0,0.6); } }
 .allin-badge { display: table; margin: 0 auto 4px; padding: 3px 12px; border-radius: 999px; font-weight: 900; font-size: 13px; color: #fff; background: linear-gradient(90deg, #e0475b, #ff8a2b); animation: stamp .7s cubic-bezier(.16,1,.3,1) both; }
+
+/* ---------- 게임 선택 · 드로우 · 세븐포커 ---------- */
+.menu { max-height: calc(100vh - 80px); max-height: calc(100dvh - 80px); overflow-y: auto; }
+.menu-label { padding: 8px 16px 4px; font-size: 11px; color: var(--muted); background: rgba(0,0,0,0.18); }
+.menu button.on { color: var(--gold); font-weight: 800; }
+.game-pick { display: flex; gap: 4px; justify-content: center; margin: 6px 0 2px; flex-wrap: wrap; }
+.game-pick button { font-size: 11px; padding: 6px 9px; border-radius: 999px; background: rgba(8,18,30,0.7); border: 1px solid rgba(255,255,255,0.18); color: rgba(255,255,255,0.8); white-space: nowrap; }
+.game-pick button.on { background: var(--gold); border-color: var(--gold); color: #2a1a00; font-weight: 800; }
+/* 여러 장을 겹쳐 놓을 때는 숫자가 왼쪽 가장자리에 보이게 */
+.seat .cards.n5 .card + .card { margin-left: -14px; }
+.seat .cards.n6, .seat .cards.n7 { --card-w: 22px; }
+.seat .cards.n6 .card + .card, .seat .cards.n7 .card + .card { margin-left: -11px; }
+.seat .cards.n5 .card, .seat .cards.n6 .card, .seat .cards.n7 .card { align-items: flex-start; padding-left: 2px; }
+.seat .cards.n5 .card .r, .seat .cards.n6 .card .r, .seat .cards.n7 .card .r { font-size: calc(var(--card-w) * 0.42); }
+.seat .cards.n5 .card .s, .seat .cards.n6 .card .s, .seat .cards.n7 .card .s { font-size: calc(var(--card-w) * 0.38); }
+.seat .cards.stud { --card-w: 22px; }
+.seat .cards.stud .card + .card { margin-left: -3px; }
+.seat .cards.stud .card { align-items: center; padding-left: 0; }
+.card.stub { display: grid; place-items: center; }
+.card.stub .cnt { font-size: 10px; font-weight: 900; color: #fff; background: rgba(0,0,0,0.55); border-radius: 6px; padding: 1px 3px; }
+.card.up { box-shadow: 0 2px 4px rgba(0,0,0,0.35), inset 0 0 0 2px rgba(61,139,253,0.75); }
+.card.up.hl { box-shadow: 0 0 0 2px var(--gold), 0 0 14px rgba(242,193,78,0.8); }
+.seat .hand-name.drew { color: #9ecbff; }
+.my-info { flex-wrap: wrap; }
+.my-info .mycards.n5 { --card-w: 36px; gap: 3px; }
+.my-info .mycards.n6, .my-info .mycards.n7 { --card-w: 32px; gap: 3px; }
+.my-info .mycards.picking .card { cursor: pointer; box-shadow: 0 0 0 2px rgba(242,193,78,0.55), 0 2px 4px rgba(0,0,0,0.35); }
+.my-info .mycards.picking .card.up { cursor: default; }
+.my-info .mycards .card.sel { transform: translateY(-9px); box-shadow: 0 0 0 3px var(--red), 0 6px 12px rgba(0,0,0,0.5); opacity: 0.8; }
+.result .orow { flex-wrap: wrap; }
+.hdet .prow .mini, .hcards .mini { flex-wrap: wrap; }
+@media (max-width: 360px) {
+  .my-info .mycards.n5 { --card-w: 30px; }
+  .my-info .mycards.n6, .my-info .mycards.n7 { --card-w: 27px; gap: 2px; }
+}
+.result .orow .mini.n6, .result .orow .mini.n7 { --card-w: 17px; gap: 1px; }
+.result .orow .who { white-space: nowrap; }
+@media (max-width: 360px) { .seat .cards.stud { --card-w: 19px; } .seat .cards.n5 .card + .card { margin-left: -15px; } }

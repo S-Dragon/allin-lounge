@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1a2a">
-<title>올인 라운지 · 텍사스 홀덤</title>
-<meta name="description" content="친구들과 함께하는 온라인 텍사스 홀덤">
-<meta property="og:title" content="올인 라운지 · 텍사스 홀덤">
-<meta property="og:description" content="링크 받고 바로 앉으세요. 친구들과 함께하는 온라인 홀덤">
+<title>올인 라운지 · 온라인 포커</title>
+<meta name="description" content="친구들과 함께하는 온라인 포커">
+<meta property="og:title" content="올인 라운지 · 온라인 포커">
+<meta property="og:description" content="링크 받고 바로 앉으세요. 친구들과 함께하는 온라인 포커 (홀덤 · 드로우 · 세븐포커)">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠️</text></svg>">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
 <div id="app">
@@ -18,7 +18,7 @@
     <div class="lobby-card">
       <div class="logo"><span class="suit s">♠</span><span class="suit h">♥</span><span class="suit d">♦</span><span class="suit c">♣</span></div>
       <h1>올인 라운지</h1>
-      <p class="sub">친구들과 함께하는 텍사스 홀덤</p>
+      <p class="sub">친구들과 함께하는 홀덤 · 파이브카드 드로우 · 세븐포커</p>
       <label class="field">
         <span>닉네임</span>
         <input id="nick" maxlength="12" placeholder="닉네임을 입력하세요" autocomplete="nickname">
@@ -33,6 +33,9 @@
       <div class="or"><span>또는</span></div>
       <button id="showCreate" class="btn ghost big">새 방 만들기</button>
       <div id="createBox" class="create-box hidden">
+        <label class="field"><span>게임</span>
+          <select id="optGame"><option value="holdem" selected>텍사스 홀덤</option><option value="draw">파이브카드 드로우</option><option value="seven">세븐포커</option></select>
+        </label>
         <label class="field"><span>시작 칩</span>
           <select id="optStack"><option>500</option><option selected>1000</option><option>2000</option><option>5000</option><option>10000</option></select>
         </label>
@@ -64,6 +67,11 @@
       <button data-act="rebuy">리바이 (칩 다시 받기)</button>
       <button data-act="addbot">🤖 봇 추가</button>
       <button data-act="kickbot">봇 내보내기</button>
+      <div class="menu-label">게임 선택 (다음 핸드부터)</div>
+      <button data-act="game" data-game="holdem">텍사스 홀덤</button>
+      <button data-act="game" data-game="draw">파이브카드 드로우</button>
+      <button data-act="game" data-game="seven">세븐포커</button>
+      <div class="menu-label">자리</div>
       <button data-act="leave">자리에서 일어나기</button>
       <button data-act="rename">닉네임 바꾸기</button>
       <button data-act="exit">방 나가기</button>
@@ -108,9 +116,9 @@
 
   <div id="toast" class="toast hidden"></div>
 </div>
-<script src="vendor/mqtt.min.js?v=21"></script>
-<script src="engine.js?v=21"></script>
-<script src="bot.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="vendor/mqtt.min.js?v=25"></script>
+<script src="engine.js?v=25"></script>
+<script src="bot.js?v=25"></script>
+<script src="app.js?v=25"></script>
 </body>
 </html>
