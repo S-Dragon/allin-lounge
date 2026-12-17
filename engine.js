@@ -8,6 +8,7 @@
   const RANKS = '23456789TJQKA';
   const SUITS = 'shdc';
   const MAX_SEATS = 9;
+  const MAX_BUYIN = 2000; // 앉을 때 들고 올 수 있는 칩 한도
   const RANK_KO = { 2: '2', 3: '3', 4: '4', 5: '5', 6: '6', 7: '7', 8: '8', 9: '9', 10: '10', 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 
   function rankVal(c) { return RANKS.indexOf(c[0]) + 2; }
@@ -229,8 +230,8 @@
     const free = freeSeats(s);
     if (!free.length) return { ok: false, err: '자리가 꽉 찼어요' };
     if (seat == null || !free.includes(seat)) seat = free[0];
-    // 들고 올 칩: 누적 코인이 시작 칩보다 많으면 그 금액, 아니면 시작 칩
-    const buyin = Math.max(s.settings.stack, Math.floor(Number(stack) || 0));
+    // 들고 올 칩: 누적 코인이 시작 칩보다 많으면 그 금액(최대 2,000), 아니면 시작 칩
+    const buyin = Math.max(s.settings.stack, Math.min(MAX_BUYIN, Math.floor(Number(stack) || 0)));
     s.players.push({
       pid, name: String(name || '플레이어').slice(0, 12), seat,
       stack: buyin, buyin,

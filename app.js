@@ -1360,7 +1360,7 @@
         h('td', { text: r.here ? fmt(r.stack) : '-' }), h('td', { text: r.wins }),
         h('td', { class: r.net > 0 ? 'plus' : r.net < 0 ? 'minus' : '', text: (r.net > 0 ? '+' : '') + fmt(r.net) }),
         h('td', { class: 'coin', text: r.coins == null ? (r.bot ? '-' : '…') : fmt(r.coins) })))));
-    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 코인이에요. 누적이 시작 칩보다 많으면 전부 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
+    body.appendChild(h('div', { class: 'stat-note', text: `손익 = 이 방에서 따거나 잃은 칩, 누적 코인 = 닉네임별로 모든 방에서 쌓인 코인이에요. 누적이 시작 칩보다 많으면 그만큼(최대 2,000) 들고 앉고, 적으면 시작 칩으로 앉아요. 들고 온 만큼 누적에서 빠지고, 일어나면 남은 칩이 다시 더해져요. 지금까지 ${history.length}핸드 진행.` }));
   }
   function nameFromHistory(pid) {
     for (const r of history) { const p = (r.players || []).find(x => x.pid === pid); if (p) return p.name; }
