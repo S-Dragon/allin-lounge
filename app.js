@@ -14,7 +14,7 @@
     'wss://broker.hivemq.com:8884/mqtt'
   ];
   const NS = 'allin-lounge/v1/';
-  const APP_V = 32; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
+  const APP_V = 33; // 배포할 때마다 index.html의 ?v= 와 함께 올린다. 같은 방에 더 새 버전이 있으면 스스로 새로고침
   const ONLINE_MS = 13000;
   const PING_MS = 4000;
   const RESULT_MS = 7000;
@@ -883,6 +883,8 @@
     }
   }
 
+  // 결과 창은 화면 맨 위의 작은 띠로 띄운다 (테이블의 카드와 패가 가려지지 않게)
+  $('game').appendChild($('result'));
   // 결과 연출: 슬로우모션으로 하나씩 공개
   function renderResult(result) {
     const box = $('result'), veil = $('veil');

@@ -412,3 +412,30 @@ h1 { text-align: center; margin: 6px 0 2px; font-size: 28px; letter-spacing: -0.
 .seat .pstat .plus { color: #7be0a4; } .seat .pstat .minus { color: #ff8c9a; }
 .seat .pstat .wr { color: #9ecbff; }
 .rank-table th, .rank-table td { white-space: nowrap; }
+
+/* ---------- 결과 창: 화면 맨 위의 작은 띠 (테이블 카드와 패는 그대로 보임) ---------- */
+.veil { display: none !important; }
+.result { position: fixed; top: calc(4px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); width: min(96%, 430px); z-index: 60; padding: 7px 30px 7px 10px; border-radius: 14px; background: rgba(6,14,24,0.96); box-shadow: 0 8px 22px rgba(0,0,0,0.6); animation: resTop .35s cubic-bezier(.2,1.2,.4,1) both; }
+.result.slow, .result.quick { animation: resTop .35s cubic-bezier(.2,1.2,.4,1) both; }
+.result.allin-win.slow, .result.allin-win.quick { animation: resTop .35s cubic-bezier(.2,1.2,.4,1) both, winPulse 1.2s ease-in-out .4s 4 alternate; }
+@keyframes resTop { from { transform: translate(-50%, -120%); opacity: 0; } }
+.result .trophy { display: none !important; }
+.result .others, .result .next { display: none !important; }
+.result .wrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 8px; }
+.result .wrow + .wrow { margin-top: 5px; padding-top: 5px; }
+.result .wname { font-size: 15px; margin: 0; }
+.result .wname::before { content: '🏆 '; }
+.result .hname { margin: 0; padding: 2px 9px; font-size: 12px; }
+.result .best { --card-w: 26px; gap: 3px; margin: 0; }
+.result .best.n6, .result .best.n7 { --card-w: 22px; gap: 2px; }
+.result .best .card.hl { transform: none; }
+.result .wamt { font-size: 14px; }
+.result .x { right: 4px; top: 2px; padding: 6px; }
+.allin-badge { display: inline-block; margin: 0 0 3px; padding: 1px 10px; font-size: 11px; }
+.result .ask { margin-top: 6px; padding-top: 6px; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.result .ask-btns { margin-top: 0; }
+.result .ask-btns button { padding: 8px 14px; flex: none; }
+.result .taunt { flex-basis: 100%; margin: 4px 0 0; }
+.result .taunt .mascot { width: 44px; height: 44px; }
+.result .taunt .say { font-size: 13px; padding: 5px 9px; }
+@media (max-height: 720px) { .result { padding: 6px 28px 6px 8px; } .result .best { --card-w: 24px; } }
